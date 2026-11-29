@@ -5,7 +5,8 @@ from datetime import datetime
 from typing import Dict, Any, Optional, List
 
 from config import Config
-from services.sheets_service import GoogleSheetsConnector
+from services.sheets_service import GoogleSheetsConnector, normalize_student_rows
+from db.students import replace_student_contributions
 from db.alumni import get_alumnus_by_email, create_alumnus, update_alumnus
 from db.meets import save_meet_response, get_active_meet
 from db.contributions import (
@@ -55,23 +56,73 @@ def test_sheet_connection() -> Dict[str, Any]:
         service_account_json=Config.GOOGLE_SERVICE_ACCOUNT_JSON
     )
 
+    student = test_student_sheet_connection()
     try:
         records, col_map = connector.fetch_and_normalize()
+        message = f"Alumni sheet: {len(records)} valid response rows."
+        if student["configured"]:
+            message += (f" Student sheet: {student['total_records']} contributions." if student["success"]
+                        else f" Student sheet failed: {student['error']}")
         return {
-            "success": True,
-            "message": f"Successfully connected to Google Sheet. Found {len(records)} valid response rows.",
+            "success": student["success"],
+            "message": message,
+            "error": None if student["success"] else f"Alumni sheet OK ({len(records)} rows). Student sheet: {student['error']}",
             "total_records": len(records),
             "column_mapping": col_map,
+            "student": student,
             "sample": records[:2] if records else []
         }
     except Exception as e:
         logger.error(f"Sheet connection test failed: {e}", exc_info=True)
+        error = f"Alumni sheet: {e}"
+        if student["configured"]:
+            error += (f" | Student sheet OK ({student['total_records']} contributions)." if student["success"]
+                      else f" | Student sheet: {student['error']}")
         return {
             "success": False,
-            "error": str(e),
+            "error": error,
             "sheet_id": Config.GOOGLE_SHEET_ID,
+            "student": student,
             "has_service_account": bool(Config.GOOGLE_SERVICE_ACCOUNT_FILE or Config.GOOGLE_SERVICE_ACCOUNT_JSON)
         }
+
+
+def _fetch_student_records():
+    connector = GoogleSheetsConnector(
+        sheet_id=Config.STUDENT_SHEET_ID,
+        sheet_name=Config.STUDENT_SHEET_NAME,
+        service_account_file=Config.GOOGLE_SERVICE_ACCOUNT_FILE,
+        service_account_json=Config.GOOGLE_SERVICE_ACCOUNT_JSON
+    )
+    raw_rows = connector.fetch_raw_data()
+    records, col_map = normalize_student_rows(raw_rows)
+    if raw_rows and not {"full_name", "amount"} <= set(col_map):
+        # Don't wipe the stored rows because the sheet came back in an unexpected shape.
+        raise ValueError(f"Student sheet columns not recognised (found: {list(raw_rows[0].keys())[:6]}).")
+    return records, col_map
+
+
+def test_student_sheet_connection() -> Dict[str, Any]:
+    """Read the students' contribution sheet without writing to the DB."""
+    if not Config.STUDENT_SHEET_ID:
+        return {"configured": False, "success": True, "total_records": 0, "column_mapping": {}}
+    try:
+        records, col_map = _fetch_student_records()
+        return {"configured": True, "success": True, "total_records": len(records),
+                "total_amount": sum(r["amount"] for r in records), "column_mapping": col_map}
+    except Exception as e:
+        logger.error(f"Student sheet connection test failed: {e}", exc_info=True)
+        return {"configured": True, "success": False, "error": str(e), "total_records": 0, "column_mapping": {}}
+
+def sync_student_contributions(meet_id: int) -> Dict[str, Any]:
+    """Mirror the students' contribution sheet into student_contributions. No-op when it is not configured."""
+    if not Config.STUDENT_SHEET_ID:
+        return {"configured": False, "synced": 0}
+    records, col_map = _fetch_student_records()
+    logger.info(f"Detected student sheet column mappings: {col_map}")
+    synced = replace_student_contributions(meet_id, records)
+    return {"configured": True, "synced": synced, "column_mapping": col_map}
+
 
 def perform_sync(
     meet_id: Optional[int] = None,
@@ -203,6 +254,21 @@ def perform_sync(
                 metrics["errors_count"] += 1
                 row_errors.append({"row": row_num, "email": rec.get("email"), "error": str(e)})
 
+        # Step 3: Students' contribution sheet (independent: a failure here must not undo the alumni sync)
+        student_error = None
+        student_col_map: Dict[str, str] = {}
+        if records_override is None:
+            try:
+                student_result = sync_student_contributions(target_meet_id)
+                if student_result["configured"]:
+                    metrics["student_contributions"] = student_result["synced"]
+                    student_col_map = student_result.get("column_mapping") or {}
+            except Exception as e:
+                student_error = str(e)
+                logger.error(f"Student sheet sync failed: {e}", exc_info=True)
+                metrics["errors_count"] += 1
+                row_errors.append({"row": "-", "email": "student sheet", "error": student_error})
+
         # Log audit trail
         sync_summary_str = json.dumps({
             "trigger": triggered_by,
@@ -228,8 +294,14 @@ def perform_sync(
             f"Synced {metrics['total_rows']} responses ({metrics['alumni_created']} new alumni, "
             f"{metrics['alumni_updated']} updated, {metrics['contributions_logged']} contributions)."
         )
+        if "student_contributions" in metrics:
+            _sync_state["message"] += f" Student sheet: {metrics['student_contributions']} contributions."
+        elif student_error:
+            _sync_state["message"] += f" Student sheet failed: {student_error}"
         _sync_state["metrics"] = metrics
         _sync_state["column_mapping"] = col_map
+        _sync_state["student_column_mapping"] = student_col_map
+        _sync_state["student_error"] = student_error
         _sync_state["row_errors"] = row_errors
 
         logger.info(f"Sync complete: {_sync_state['message']}")

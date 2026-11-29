@@ -59,6 +59,18 @@
         <div class="stat-number {{ 'success' if summary.balance >= 0 else 'warning' }}">{{ inr(summary.balance) }}</div>
         <div class="stat-sub">{{ inr(summary.funds_contributed) }} contributed − {{ inr(summary.total_committed) }} committed · {{ inr(summary.cash_in_hand) }} in hand after payments so far</div>
     </div>
+    {% if summary.funds_breakdown %}
+    <div class="stat-tile">
+        <div class="stat-label">Funds Raised</div>
+        <div class="stat-number success">{{ inr(summary.funds_breakdown.total) }}</div>
+        <div class="stat-sub">
+            {% for s in summary.funds_breakdown.sources %}
+                {{ s.label }}: <strong>{{ inr(s.amount) }}</strong> ({{ s.percent }}%, {{ s.contributors }} {{ 'person' if s.contributors == 1 else 'people' }}){% if not loop.last %}<br>{% endif %}
+            {% endfor %}
+            <br><a href="{{ url_for('admin.contributions') }}" style="font-weight: 600;">View contributions →</a>
+        </div>
+    </div>
+    {% endif %}
 </div>
 
 <!-- Category filter -->

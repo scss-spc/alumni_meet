@@ -49,10 +49,24 @@
                             <span>of <strong>{{ inr(spending.total_committed) }}</strong> committed</span>
                         </div>
                         <div class="progress-track progress-track-lg" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ spending.funded_percent }}" aria-label="Share of committed expenses covered by funds raised">
-                            <div class="progress-fill" style="width: {{ spending.funded_percent }}%;">
-                                <span class="progress-indicator-pill">{{ spending.funded_percent | round(0) | int }}%</span>
+                            {% set split = spending.funds_breakdown and spending.funds_breakdown.total > 0 %}
+                            <div class="progress-fill {{ 'progress-fill-split' if split }}" style="width: {{ spending.funded_percent }}%;">
+                                {% if split %}
+                                    {% for s in spending.funds_breakdown.sources if s.amount > 0 %}
+                                        <span class="progress-seg spend-split-{{ s.key }}" style="width: {{ s.percent }}%;" title="{{ s.label }}: {{ inr(s.amount) }} ({{ s.percent }}%)"></span>
+                                    {% endfor %}
+                                {% endif %}
+                                {% set last = (spending.funds_breakdown.sources | selectattr('amount') | list | last) if split else none %}
+                                <span class="progress-indicator-pill"{% if last and last.key != 'alumni' %} style="right: calc({{ last.percent }}% + 6px);"{% endif %}>{{ spending.funded_percent | round(0) | int }}%</span>
                             </div>
                         </div>
+                        {% if spending.funds_breakdown and spending.funds_breakdown.total > 0 %}
+                            <div class="spend-hero-sources" aria-label="Share of funds raised">
+                                {% for s in spending.funds_breakdown.sources %}
+                                    <span><span class="spend-split-dot spend-split-{{ s.key }}"></span>{{ s.label }} <strong class="spend-pct-{{ s.key }}">{{ s.percent }}%</strong> · {{ inr(s.amount) }}</span>
+                                {% endfor %}
+                            </div>
+                        {% endif %}
                     </div>
                 {% endif %}
             </div>
@@ -70,7 +84,11 @@
                 <div class="metric-box">
                     <div class="metric-value">{{ inr(spending.funds_raised) }}</div>
                     <div class="metric-label">Funds Raised</div>
-                    <div class="metric-sub">{{ tracker.stats.total_contributors }} contributors</div>
+                    {% if spending.funds_breakdown %}
+                        <div class="metric-sub">{% for s in spending.funds_breakdown.sources %}{{ s.label }} {{ inr(s.amount) }}{% if not loop.last %} · {% endif %}{% endfor %}</div>
+                    {% else %}
+                        <div class="metric-sub">{{ tracker.stats.total_contributors }} contributors</div>
+                    {% endif %}
                 </div>
                 <div class="metric-box">
                     <div class="metric-value">{{ inr(spending.total_committed) }}</div>
@@ -89,11 +107,37 @@
                 </div>
             </div>
 
+            {% if spending.funds_breakdown and spending.funds_breakdown.total > 0 %}
+            <!-- Funds by source -->
+            <div class="spend-sources">
+                <div class="section-label"><span class="label-num">01</span><span>Funds Raised</span></div>
+                <h2>Who Raised the Funds</h2>
+                <hr class="editorial-rule">
+                <div class="spend-split-track" role="img" aria-label="{% for s in spending.funds_breakdown.sources %}{{ s.label }} {{ s.percent }}%{% if not loop.last %}, {% endif %}{% endfor %}">
+                    {% for s in spending.funds_breakdown.sources if s.amount > 0 %}
+                        <div class="spend-split-seg spend-split-{{ s.key }}" style="width: {{ s.percent }}%;"></div>
+                    {% endfor %}
+                </div>
+                <div class="spend-split-legend">
+                    {% for s in spending.funds_breakdown.sources %}
+                        <div class="spend-split-item">
+                            <span class="spend-split-dot spend-split-{{ s.key }}"></span>
+                            <div>
+                                <div class="spend-split-label">{{ s.label }}</div>
+                                <div class="spend-split-amount">{{ inr(s.amount) }} <span>· {{ s.percent }}%</span></div>
+                                <div class="spend-bar-sub">{{ s.contributors }} {{ 'contributor' if s.contributors == 1 else 'contributors' }}</div>
+                            </div>
+                        </div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
             {% if spending.entries %}
             <!-- Allocation -->
             <div class="spend-alloc-grid">
                 <div>
-                    <div class="section-label"><span class="label-num">01</span><span>By Category</span></div>
+                    <div class="section-label"><span class="label-num">02</span><span>By Category</span></div>
                     <h2>Category-wise Allocation</h2>
                     <hr class="editorial-rule">
                     <ul class="spend-bars">
@@ -113,7 +157,7 @@
 
             <!-- Line items -->
             <div style="margin-top: var(--space-xl);">
-                <div class="section-label"><span class="label-num">02</span><span>Ledger</span></div>
+                <div class="section-label"><span class="label-num">03</span><span>Ledger</span></div>
                 <h2>Every Expense</h2>
                 <hr class="editorial-rule">
                 <div class="table-responsive">

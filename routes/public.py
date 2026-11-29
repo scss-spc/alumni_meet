@@ -3,7 +3,8 @@ import time
 from flask import Blueprint, render_template, request, redirect, url_for, current_app
 from services.meet_service import get_current_meet_context
 from services.contribution_service import get_public_contributions_tracker
-from services.expense_service import build_public_expense_summary
+from services.expense_service import build_public_expense_summary, build_funds_breakdown
+from db.students import get_student_contribution_stats
 from services.gallery_service import get_public_gallery, get_gallery_preview
 from db.alumni import get_distinct_batches, get_distinct_courses
 from config import Config
@@ -129,7 +130,10 @@ def expenses():
 
     def load():
         try:
-            return build_public_expense_summary(meet_id, tracker["stats"]["total_raised"])
+            alumni = {"total_submitted_amount": tracker["stats"]["total_raised"],
+                      "distinct_contributors": tracker["stats"].get("total_contributors")}
+            breakdown = build_funds_breakdown(alumni, get_student_contribution_stats(meet_id=meet_id))
+            return build_public_expense_summary(meet_id, breakdown["total"], funds_breakdown=breakdown)
         except Exception:
             current_app.logger.exception("Could not build the public expense summary")
             return None

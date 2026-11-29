@@ -1,4 +1,5 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session
+from config import Config
 from services.auth_service import (
     authenticate_user,
     login_user_session,
@@ -31,11 +32,17 @@ from services.gallery_service import (
 )
 from db.meets import get_meet_responses_admin
 from db.contributions import get_contribution_stats
+from db.students import (
+    get_student_contributions,
+    get_student_contributions_count,
+    get_student_contribution_stats
+)
 from services.expense_service import (
     EXPENSE_AUDIENCES,
     EXPENSE_CATEGORIES,
     add_payment,
     build_expense_summary,
+    build_funds_breakdown,
     get_expense_with_payments,
     list_expenses,
     parse_expense_form,
@@ -228,15 +235,30 @@ def delete_alumnus(alumni_id: int):
 @admin_bp.route("/contributions")
 @login_required
 def contributions():
-    """Contribution list with search."""
+    """Contribution list with search, split into alumni and student contributions."""
     search = request.args.get("search", "").strip() or None
-    page = request.args.get("page", 1, type=int)
+    page = max(1, request.args.get("page", 1, type=int))
+    group = "students" if request.args.get("group") == "students" else "alumni"
 
-    data = get_contributions_dashboard(
-        search=search,
-        page=page,
-        per_page=25
-    )
+    alumni_stats = get_contribution_stats()
+    student_stats = get_student_contribution_stats()
+    if group == "students":
+        per_page = 25
+        total = get_student_contributions_count(search=search)
+        data = {
+            "records": get_student_contributions(search=search, limit=per_page, offset=(page - 1) * per_page),
+            "total_count": total,
+            "page": page,
+            "per_page": per_page,
+            "total_pages": max(1, (total + per_page - 1) // per_page),
+            "stats": student_stats,
+        }
+    else:
+        data = get_contributions_dashboard(
+            search=search,
+            page=page,
+            per_page=25
+        )
 
     # Attach preview URL helper for templates
     for c in data["records"]:
@@ -245,6 +267,12 @@ def contributions():
     return render_template(
         "admin/contributions.html",
         data=data,
+        group=group,
+        alumni_stats=alumni_stats,
+        student_stats=student_stats,
+        combined_total=float(alumni_stats.get("total_submitted_amount") or 0)
+        + float(student_stats.get("total_submitted_amount") or 0),
+        student_sheet_configured=bool(Config.STUDENT_SHEET_ID),
         current_search=search or ""
     )
 
@@ -312,13 +340,15 @@ def expenses():
     audience = request.args.get("audience", "").strip() or None
     if audience not in EXPENSE_AUDIENCES:
         audience = None
-    funds = get_contribution_stats(meet_id=meet_id).get("total_submitted_amount")
+    breakdown = build_funds_breakdown(get_contribution_stats(meet_id=meet_id),
+                                      get_student_contribution_stats(meet_id=meet_id))
     all_expenses = list_expenses(meet_id)
     return render_template(
         "admin/expenses.html",
         meet=meet_ctx["meet"],
         meet_stats=meet_ctx["stats"],
-        summary=build_expense_summary(meet_id, meet_ctx["stats"], funds, expenses=all_expenses),
+        summary=build_expense_summary(meet_id, meet_ctx["stats"], breakdown["total"], expenses=all_expenses,
+                                      funds_breakdown=breakdown),
         expenses=[e for e in all_expenses
                   if (not category or e["category"] == category) and (not audience or e["audience"] == audience)],
         categories=EXPENSE_CATEGORIES,

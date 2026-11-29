@@ -5,7 +5,7 @@
 {% block page_title %}Contributions{% endblock %}
 
 {% block topbar_actions %}
-    {% if session.get('user_role') == 'admin' %}
+    {% if session.get('user_role') == 'admin' and group == 'alumni' %}
         <form method="POST" action="{{ url_for('admin.deduplicate_contributions_route') }}" style="margin: 0;" onsubmit="return confirm('Scan and remove duplicate contribution submissions?');">
             <button type="submit" class="btn btn-secondary btn-sm" style="color: var(--color-muted); font-weight: 500;">
                 Clean Duplicate Contributions
@@ -19,38 +19,111 @@
 <div class="stat-grid" style="margin-bottom: 1.5rem;">
     <div class="stat-tile">
         <div class="stat-label">Total Contributed</div>
-        <div class="stat-number success">{{ data.stats.total_submitted_amount | currency_inr }}</div>
-        <div class="stat-sub">Across all submissions</div>
+        <div class="stat-number success">{{ combined_total | currency_inr }}</div>
+        <div class="stat-sub">Alumni + students</div>
     </div>
     <div class="stat-tile">
-        <div class="stat-label">Total Submissions</div>
-        <div class="stat-number">{{ data.stats.total_submissions }}</div>
-        <div class="stat-sub">From {{ data.stats.distinct_contributors }} distinct alumni</div>
+        <div class="stat-label">From Alumni</div>
+        <div class="stat-number">{{ alumni_stats.total_submitted_amount | currency_inr }}</div>
+        <div class="stat-sub">{{ alumni_stats.total_submissions }} submissions from {{ alumni_stats.distinct_contributors }} alumni</div>
+    </div>
+    <div class="stat-tile">
+        <div class="stat-label">From Students</div>
+        <div class="stat-number">{{ student_stats.total_submitted_amount | currency_inr }}</div>
+        <div class="stat-sub">{{ student_stats.total_submissions }} submissions from {{ student_stats.distinct_contributors }} students{% if not student_sheet_configured %} · student sheet not configured{% endif %}</div>
     </div>
 </div>
 
-<!-- Filters & Search -->
+<!-- Alumni / Students + Search -->
 <div class="admin-card">
-    <div class="card-body">
+    <div class="card-body expense-filters">
+        <a href="{{ url_for('admin.contributions') }}" class="expense-chip {% if group == 'alumni' %}active{% endif %}">
+            Alumni <span>{{ alumni_stats.total_submitted_amount | currency_inr }}</span>
+        </a>
+        <a href="{{ url_for('admin.contributions', group='students') }}" class="expense-chip {% if group == 'students' %}active{% endif %}">
+            Students <span>{{ student_stats.total_submitted_amount | currency_inr }}</span>
+        </a>
+    </div>
+    <div class="card-body" style="padding-top: 0;">
         <form method="GET" action="{{ url_for('admin.contributions') }}" style="display: flex; flex-wrap: wrap; gap: 1rem; align-items: center;">
-            <input 
-                type="text" 
-                name="search" 
-                placeholder="Search by alumnus name, email, or UTR..." 
+            {% if group == 'students' %}<input type="hidden" name="group" value="students">{% endif %}
+            <input
+                type="text"
+                name="search"
+                placeholder="{{ 'Search by student name, email, enrollment no. or UTR...' if group == 'students' else 'Search by alumnus name, email, or UTR...' }}"
                 value="{{ current_search }}"
                 class="form-control"
                 style="flex: 1; min-width: 250px;"
             >
 
-
             <button type="submit" class="btn btn-primary">Search</button>
             {% if current_search %}
-                <a href="{{ url_for('admin.contributions') }}" class="btn btn-secondary">Reset</a>
+                <a href="{{ url_for('admin.contributions', group=group if group == 'students' else None) }}" class="btn btn-secondary">Reset</a>
             {% endif %}
         </form>
+        {% if group == 'students' %}
+            <p style="font-size: 0.8rem; color: var(--admin-text-muted); margin: 0.75rem 0 0;">
+                Mirrored from the students' contribution sheet on every sync. To fix or remove an entry, edit the sheet and run Sync.
+            </p>
+        {% endif %}
     </div>
 </div>
 
+{% if group == 'students' %}
+<!-- Student Contributions Table -->
+<div class="admin-card">
+    <div class="card-body" style="padding: 0;">
+        <div class="table-responsive">
+            <table class="admin-table">
+                <thead>
+                    <tr>
+                        <th>Student</th>
+                        <th>Amount</th>
+                        <th>Transaction UTR</th>
+                        <th>Screenshot (Drive)</th>
+                        <th>Submitted</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for c in data.records %}
+                        <tr>
+                            <td>
+                                <strong>{{ c.full_name }}</strong>
+                                <div style="font-size: 0.78rem; color: var(--color-muted);">
+                                    {{ c.course or 'Course not specified' }}{% if c.graduation_year %} · {{ c.graduation_year }}{% endif %}{% if c.enrollment_no %} · {{ c.enrollment_no }}{% endif %}
+                                </div>
+                                {% if c.email or c.contact_email %}<div style="font-size: 0.78rem; color: var(--color-muted);">{{ c.email or c.contact_email }}</div>{% endif %}
+                                {% if c.question %}<div style="font-size: 0.78rem; color: var(--admin-text-muted); margin-top: 0.25rem;" title="Question for speaker sessions">Q: {{ c.question }}</div>{% endif %}
+                            </td>
+                            <td><strong>{{ c.amount | currency_inr }}</strong></td>
+                            <td>
+                                <code>{{ c.transaction_reference or 'Not provided' }}</code>
+                                {% if c.upi_id %}<div style="font-size: 0.78rem; color: var(--color-muted);">UPI: {{ c.upi_id }}</div>{% endif %}
+                            </td>
+                            <td>
+                                {% if c.drive_preview_url %}
+                                    <a href="{{ c.drive_preview_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">
+                                        View in Drive {{ icon_external(size=12) }}
+                                    </a>
+                                {% else %}
+                                    <span style="font-size: 0.8rem; color: var(--color-muted);">No Screenshot</span>
+                                {% endif %}
+                            </td>
+                            <td><span style="font-size: 0.8rem; color: var(--color-muted);">{{ c.submitted_at | format_date('%d %b %Y') if c.submitted_at else '—' }}</span></td>
+                        </tr>
+                    {% else %}
+                        <tr>
+                            <td colspan="5" style="text-align: center; color: var(--color-muted); padding: 2.5rem;">
+                                No student contributions yet{% if not student_sheet_configured %}. Set STUDENT_SHEET_ID in the environment and run Sync{% endif %}.
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% else %}
 <!-- Contributions Table -->
 <div class="admin-card">
     <div class="card-body" style="padding: 0;">
@@ -125,6 +198,8 @@
     </div>
 </div>
 
+{% endif %}
+
 <!-- Pagination -->
 {% if data.total_pages > 1 %}
     <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -134,13 +209,13 @@
         <ul class="pagination">
             {% if data.page > 1 %}
                 <li class="page-item">
-                    <a class="page-link" href="{{ url_for('admin.contributions', page=data.page-1, search=current_search) }}">Previous</a>
+                    <a class="page-link" href="{{ url_for('admin.contributions', page=data.page-1, search=current_search or None, group=group if group == 'students' else None) }}">Previous</a>
                 </li>
             {% endif %}
             <li class="page-item active"><span class="page-link">{{ data.page }}</span></li>
             {% if data.page < data.total_pages %}
                 <li class="page-item">
-                    <a class="page-link" href="{{ url_for('admin.contributions', page=data.page+1, search=current_search) }}">Next</a>
+                    <a class="page-link" href="{{ url_for('admin.contributions', page=data.page+1, search=current_search or None, group=group if group == 'students' else None) }}">Next</a>
                 </li>
             {% endif %}
         </ul>

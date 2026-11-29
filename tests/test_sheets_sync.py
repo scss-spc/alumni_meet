@@ -253,3 +253,24 @@ def test_placeholder_login_email_uses_real_contact_email_and_results_are_stable(
     first = [r["email"] for r in assign_identity_emails(rows())]
     assert first == ["priya@example.in", "test@gmail.com", "test@gmail.com"]
     assert first == [r["email"] for r in assign_identity_emails(rows())]
+
+
+def test_student_sheet_rows_are_normalized():
+    from services.sheets_service import normalize_student_rows
+    headers = ["Timestamp", "Email Address", " Full Name", "Enrollment No.", "Course", "Graduating Year", "Email Id:",
+               "Contribution Amount", "Upload the screenshot of your payment.", "Transaction no/ UPI Reference no.",
+               "Your UPI ID", "Any questions you would like to ask alumni for speaker sessions?"]
+    rows = [
+        dict(zip(headers, ["11/29/2026 23:14:54", "a@gmail.com", "Nistha  Mitra ", "26/10/JC/018", "MCA", "2028",
+                           "a@jnu.ac.in", "350", "https://drive.google.com/open?id=x", "619178312812",
+                           "a@upi", "N/A"])),
+        dict(zip(headers, [""] * len(headers))),  # blank row is skipped
+    ]
+    records, col_map = normalize_student_rows(rows)
+    assert col_map["upi_id"] == "Your UPI ID"
+    assert col_map["transaction_reference"] == "Transaction no/ UPI Reference no."
+    assert len(records) == 1
+    rec = records[0]
+    assert rec["full_name"] == "Nistha Mitra" and rec["amount"] == 350.0 and rec["graduation_year"] == 2028
+    assert rec["enrollment_no"] == "26/10/JC/018" and rec["upi_id"] == "a@upi" and rec["question"] is None
+    assert rec["submitted_at"].year == 2026 and rec["sheet_row"] == 2

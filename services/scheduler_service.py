@@ -125,5 +125,8 @@ def get_scheduler_info() -> Dict[str, Any]:
         "sheet_id_configured": bool(Config.GOOGLE_SHEET_ID or Config.GOOGLE_SHEET_CSV_URL),
         "sheet_id": Config.GOOGLE_SHEET_ID or Config.GOOGLE_SHEET_CSV_URL or "Not Configured",
         "sheet_name": Config.GOOGLE_SHEET_NAME,
+        "student_sheet_configured": bool(Config.STUDENT_SHEET_ID),
+        "student_sheet_id": Config.STUDENT_SHEET_ID or "Not Configured",
+        "student_sheet_name": Config.STUDENT_SHEET_NAME,
         "next_run_time": _next_run_time.strftime("%Y-%m-%d %H:%M:%S") if _next_run_time else None
     }

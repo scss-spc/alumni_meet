@@ -96,7 +96,27 @@ def clean_header_text(header: str) -> str:
     text = re.sub(r"\s+", " ", text).strip()
     return text
 
-def detect_column_mapping(headers: List[str]) -> Dict[str, str]:
+# Students' contribution form ("Form Responses 1" of the student sheet)
+STUDENT_COLUMN_ALIASES = {
+    "submitted_at": ["timestamp", "submitted at", "submission time"],
+    "full_name": ["full name", "name", "student name", "your name"],
+    "email": ["email address", "email", "e-mail", "e-mail address"],
+    "contact_email": ["email id", "jnu email", "contact email", "alternate email"],
+    "enrollment_no": ["enrollment no", "enrolment no", "enrollment number", "enrolment number",
+                      "enrollment", "enrolment", "roll no", "roll number"],
+    "course": ["course", "program", "programme", "degree"],
+    "graduation_year": ["graduating year", "graduation year", "passing year", "batch", "year"],
+    "amount": ["contribution amount", "amount", "amount paid", "contribution"],
+    "transaction_reference": ["transaction no upi reference no", "transaction no", "transaction id",
+                              "upi reference no", "utr", "utr number", "reference no", "transaction reference"],
+    "upi_id": ["your upi id", "upi id"],
+    "payment_screenshot_path": ["upload the screenshot of your payment", "payment screenshot", "screenshot",
+                                "payment proof", "receipt"],
+    "question": ["any questions you would like to ask alumni for speaker sessions", "questions", "question"],
+}
+
+
+def detect_column_mapping(headers: List[str], aliases_map: Optional[Dict[str, List[str]]] = None) -> Dict[str, str]:
     """
     Map raw sheet column headers to canonical database field names.
     Returns dict: canonical_name -> raw_header
@@ -104,9 +124,13 @@ def detect_column_mapping(headers: List[str]) -> Dict[str, str]:
     mapping: Dict[str, str] = {}
     cleaned_headers = [(h, clean_header_text(h)) for h in headers if h]
 
-    for canonical, aliases in COLUMN_ALIASES.items():
+    for canonical, aliases in (aliases_map or COLUMN_ALIASES).items():
         # The second email field must not point at the same column as the main email.
-        taken = {mapping.get("email")} if canonical == "contact_email" else set()
+        # Custom alias maps (student sheet) are stricter: each column feeds only one field.
+        if aliases_map is not None:
+            taken = set(mapping.values())
+        else:
+            taken = {mapping.get("email")} if canonical == "contact_email" else set()
         # First: exact match with alias
         for raw_h, clean_h in cleaned_headers:
             if raw_h in taken:
@@ -489,3 +513,55 @@ class GoogleSheetsConnector:
             normalized_records.append(record)
 
         return assign_identity_emails(normalized_records), col_map
+
+
+def parse_sheet_timestamp(val: Any):
+    """Google Form timestamp ('11/15/2026 18:26:09') -> datetime, or None."""
+    from datetime import datetime
+    text = str(val or "").strip()
+    for fmt in ("%m/%d/%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def normalize_student_rows(raw_rows: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    """Turn raw student-form rows into contribution records. Rows without a name and any payment are skipped."""
+    if not raw_rows:
+        return [], {}
+    col_map = detect_column_mapping(list(raw_rows[0].keys()), STUDENT_COLUMN_ALIASES)
+    records: List[Dict[str, Any]] = []
+    for idx, row in enumerate(raw_rows, start=2):
+        def get_val(key: str) -> Optional[str]:
+            h = col_map.get(key)
+            val = row.get(h) if h else None
+            text = str(val).strip() if val is not None else ""
+            return text or None
+
+        name = " ".join((get_val("full_name") or "").split())
+        amount = parse_amount(get_val("amount"))
+        tx_ref = get_val("transaction_reference")
+        screenshot = get_val("payment_screenshot_path")
+        if not name or not (amount > 0 or tx_ref or screenshot):
+            continue
+        question = get_val("question")
+        if question and question.strip().lower() in ("n/a", "na", "none", "nil", "no", "-"):
+            question = None
+        records.append({
+            "sheet_row": idx,
+            "full_name": name,
+            "email": clean_email(get_val("email")),
+            "contact_email": clean_email(get_val("contact_email")),
+            "enrollment_no": get_val("enrollment_no"),
+            "course": get_val("course"),
+            "graduation_year": parse_year(get_val("graduation_year")),
+            "amount": amount,
+            "transaction_reference": tx_ref,
+            "upi_id": get_val("upi_id"),
+            "payment_screenshot_path": screenshot,
+            "question": question,
+            "submitted_at": parse_sheet_timestamp(get_val("submitted_at")),
+        })
+    return records, col_map

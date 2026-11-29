@@ -1,7 +1,10 @@
 import os
 from dotenv import load_dotenv
 
-load_dotenv()
+# .env wins over inherited process variables, so edits to it take effect on restart instead of being
+# masked by stale values (e.g. from the Flask reloader's parent process). Hosts without a .env file
+# (Render etc.) keep using their dashboard environment variables.
+load_dotenv(override=True)
 
 class Config:
     """Base application configuration."""
@@ -28,6 +31,9 @@ class Config:
     GOOGLE_SHEET_ID = os.environ.get("GOOGLE_SHEET_ID", "")
     GOOGLE_SHEET_NAME = os.environ.get("GOOGLE_SHEET_NAME", "Form Responses 1")
     GOOGLE_SHEET_CSV_URL = os.environ.get("GOOGLE_SHEET_CSV_URL", "")
+    # Students' contribution form responses (separate sheet)
+    STUDENT_SHEET_ID = os.environ.get("STUDENT_SHEET_ID", "")
+    STUDENT_SHEET_NAME = os.environ.get("STUDENT_SHEET_NAME", "Form Responses 1")
     GOOGLE_SERVICE_ACCOUNT_FILE = os.environ.get("GOOGLE_SERVICE_ACCOUNT_FILE", "")
     GOOGLE_SERVICE_ACCOUNT_JSON = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON", "")
     SYNC_INTERVAL_HOURS = int(os.environ.get("SYNC_INTERVAL_HOURS", 24))

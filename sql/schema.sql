@@ -138,3 +138,25 @@ CREATE TABLE IF NOT EXISTS `meet_expenses` (
     `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     KEY `idx_expenses_meet_category` (`meet_id`, `category`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Contributions from current students, mirrored from the students' Google Form sheet on every sync
+CREATE TABLE IF NOT EXISTS `student_contributions` (
+    `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+    `meet_id` BIGINT NOT NULL,
+    `sheet_row` INT NULL,
+    `full_name` VARCHAR(200) NOT NULL,
+    `email` VARCHAR(255) NULL,
+    `contact_email` VARCHAR(255) NULL,
+    `enrollment_no` VARCHAR(100) NULL,
+    `course` VARCHAR(100) NULL,
+    `graduation_year` SMALLINT NULL,
+    `amount` DECIMAL(12, 2) NOT NULL DEFAULT 0,
+    `currency` CHAR(3) NOT NULL DEFAULT 'INR',
+    `transaction_reference` VARCHAR(255) NULL,
+    `upi_id` VARCHAR(255) NULL,
+    `payment_screenshot_path` VARCHAR(1000) NULL,
+    `question` TEXT NULL,
+    `submitted_at` DATETIME NULL,
+    `synced_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY `idx_student_contrib_meet` (`meet_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

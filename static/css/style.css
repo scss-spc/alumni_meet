@@ -3187,6 +3187,44 @@ body.theme-continuum {
 .theme-continuum .spend-status-paid { color: #7EE2A8; }
 .theme-continuum .spend-status-partial { color: var(--gold-bright); }
 .theme-continuum .spend-status-unpaid { color: #FF9F7A; }
+/* Funds raised by source (alumni vs students) */
+.spend-sources { margin-bottom: var(--space-xl); }
+.spend-split-track {
+    display: flex; height: 14px; border-radius: 9999px; overflow: hidden;
+    background-color: var(--color-border); margin-top: var(--space-md);
+}
+.spend-split-seg { height: 100%; min-width: 4px; }
+.spend-split-seg + .spend-split-seg { border-left: 2px solid var(--color-paper, #fff); }
+.spend-split-alumni { background-color: var(--color-navy); }
+.spend-split-students { background-color: #0F9488; }
+.spend-pct-alumni { color: var(--color-navy); }
+.spend-pct-students { color: #0F766E; }
+.spend-split-legend { display: flex; flex-wrap: wrap; gap: var(--space-md) var(--space-xl); margin-top: var(--space-md); }
+.spend-split-item { display: flex; align-items: flex-start; gap: 0.6rem; }
+.spend-split-dot { width: 12px; height: 12px; border-radius: 50%; margin-top: 0.3rem; flex: none; }
+/* Hero progress bar split into alumni / student segments */
+.progress-fill.progress-fill-split { display: flex; overflow: hidden; background: none; }
+.progress-fill-split .progress-seg { height: 100%; min-width: 3px; flex: none; }
+.progress-fill-split .progress-seg + .progress-seg { box-shadow: inset 2px 0 0 rgba(0, 0, 0, 0.25); }
+.theme-continuum .progress-fill.progress-fill-split { background: none; }
+.spend-hero-sources {
+    display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.35rem 1rem;
+    margin-top: 0.85rem; font-size: 0.85rem; color: var(--color-muted);
+}
+.spend-hero-sources > span { display: inline-flex; align-items: center; gap: 0.4rem; }
+.spend-hero-sources .spend-split-dot { width: 10px; height: 10px; margin-top: 0; }
+.theme-continuum .spend-hero-sources { color: var(--sky-text); }
+.spend-split-label { font-size: 0.85rem; color: var(--color-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.spend-split-amount { font-size: 1.25rem; font-weight: 700; }
+.spend-split-amount span { font-size: 0.9rem; font-weight: 500; color: var(--color-muted); }
+.theme-continuum .spend-split-track { background-color: rgba(255, 255, 255, 0.1); }
+.theme-continuum .spend-split-seg + .spend-split-seg { border-left-color: rgba(6, 23, 88, 0.9); }
+.theme-continuum .spend-split-alumni { background: linear-gradient(90deg, #D99A1A, var(--gold-bright)); }
+.theme-continuum .spend-split-students { background: linear-gradient(90deg, #14B8A6, #5EEAD4); }
+.theme-continuum .spend-pct-alumni { color: var(--gold-bright); }
+.theme-continuum .spend-pct-students { color: #5EEAD4; }
+.theme-continuum .spend-split-label,
+.theme-continuum .spend-split-amount span { color: var(--sky-text); }
 .spend-table { width: 100%; border-collapse: collapse; margin-top: var(--space-sm); }
 .spend-table th, .spend-table td { padding: 0.75rem 0.9rem; text-align: left; vertical-align: top; }
 .spend-table tbody tr { border-top: 1px solid var(--color-border); }

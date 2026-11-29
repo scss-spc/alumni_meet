@@ -46,8 +46,8 @@
 
     <div class="stat-tile">
         <div class="stat-label">Total Responses Ingested</div>
-        <div class="stat-number primary">{{ sync_state.metrics.total_rows or 0 }}</div>
-        <div class="stat-sub">{{ sync_state.metrics.alumni_created or 0 }} new, {{ sync_state.metrics.alumni_updated or 0 }} updated</div>
+        <div class="stat-number primary">{{ (sync_state.metrics.total_rows or 0) + (sync_state.metrics.student_contributions or 0) }}</div>
+        <div class="stat-sub">Alumni: {{ sync_state.metrics.total_rows or 0 }} ({{ sync_state.metrics.alumni_created or 0 }} new, {{ sync_state.metrics.alumni_updated or 0 }} updated) · Students: {{ sync_state.metrics.student_contributions or 0 }}</div>
     </div>
 </div>
 
@@ -64,14 +64,25 @@
             <table class="admin-table">
                 <tbody>
                     <tr>
-                        <td style="width: 35%; font-weight: 600;">Google Sheet ID</td>
+                        <td style="width: 35%; font-weight: 600;">Alumni Sheet ID (GOOGLE_SHEET_ID)</td>
                         <td>
                             <code>{{ scheduler_info.sheet_id }}</code>
                         </td>
                     </tr>
                     <tr>
-                        <td style="font-weight: 600;">Responses Tab (GOOGLE_SHEET_NAME)</td>
+                        <td style="font-weight: 600;">Alumni Responses Tab (GOOGLE_SHEET_NAME)</td>
                         <td><code>{{ scheduler_info.sheet_name }}</code></td>
+                    </tr>
+                    <tr>
+                        <td style="font-weight: 600;">Student Sheet ID (STUDENT_SHEET_ID)</td>
+                        <td>
+                            <code>{{ scheduler_info.student_sheet_id }}</code>
+                            {% if not scheduler_info.student_sheet_configured %}<div style="font-size: 0.8rem; color: var(--color-muted);">Not set: student contributions are skipped during sync.</div>{% endif %}
+                        </td>
+                    </tr>
+                    <tr>
+                        <td style="font-weight: 600;">Student Responses Tab (STUDENT_SHEET_NAME)</td>
+                        <td><code>{{ scheduler_info.student_sheet_name }}</code></td>
                     </tr>
                     <tr>
                         <td style="font-weight: 600;">Auto-Sync Schedule</td>
@@ -101,7 +112,7 @@
             <div style="background: rgba(255, 255, 255, 0.05); padding: 1rem; border-radius: 6px; font-size: 0.85rem; color: var(--color-muted); margin-top: 1rem;">
                 <strong>Connection Instructions:</strong>
                 <ul style="margin: 0.5rem 0 0 1.25rem; padding: 0;">
-                    <li><strong>Option 1 (Easiest):</strong> Share the Google Sheet as <em>"Anyone with the link can view"</em> and set <code>GOOGLE_SHEET_ID</code> in <code>.env</code>.</li>
+                    <li><strong>Option 1 (Easiest):</strong> Share both Google Sheets as <em>"Anyone with the link can view"</em> and set <code>GOOGLE_SHEET_ID</code> (alumni) and <code>STUDENT_SHEET_ID</code> (students) in <code>.env</code>.</li>
                     <li><strong>Option 2 (Private Sheet):</strong> Place a Google Cloud Service Account JSON file in your project and configure <code>GOOGLE_SERVICE_ACCOUNT_FILE</code> in <code>.env</code>.</li>
                 </ul>
             </div>
@@ -114,7 +125,7 @@
             <span class="card-title">Ingestion & Field Mapping</span>
         </div>
         <div class="card-body">
-            <h5 style="margin-bottom: 0.75rem; font-size: 0.95rem; color: var(--color-text);">Auto-Detected Google Form Fields</h5>
+            <h5 style="margin-bottom: 0.75rem; font-size: 0.95rem; color: var(--color-text);">Auto-Detected Google Form Fields · Alumni Sheet</h5>
             {% if sync_state.column_mapping %}
                 <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
                     <table class="admin-table">
@@ -140,6 +151,34 @@
                 </p>
             {% endif %}
 
+            {% if scheduler_info.student_sheet_configured %}
+            <h5 style="margin: 1.25rem 0 0.75rem; font-size: 0.95rem; color: var(--color-text);">Auto-Detected Google Form Fields · Student Sheet</h5>
+            {% if sync_state.student_column_mapping %}
+                <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
+                    <table class="admin-table">
+                        <thead>
+                            <tr>
+                                <th>Database Field</th>
+                                <th>Form Question Header</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for db_col, form_col in sync_state.student_column_mapping.items() %}
+                                <tr>
+                                    <td><code>{{ db_col }}</code></td>
+                                    <td style="font-size: 0.85rem; color: var(--color-gold);">{{ form_col }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% elif sync_state.student_error %}
+                <p style="color: #FF8A80; font-size: 0.88rem;">Student sheet failed in the last sync: {{ sync_state.student_error }}</p>
+            {% else %}
+                <p style="color: var(--color-muted); font-size: 0.88rem;">Run a sync to display the student sheet column mappings.</p>
+            {% endif %}
+            {% endif %}
+
             <div style="margin-top: 1.5rem; border-top: 1px solid var(--color-border); padding-top: 1rem;">
                 <h5 style="margin-bottom: 0.5rem; font-size: 0.95rem; color: var(--color-text);">Last Ingestion Metrics</h5>
                 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 0.75rem; font-size: 0.88rem;">
@@ -147,6 +186,7 @@
                     <div>{{ icon_sync(size=14) }} <strong>Alumni Updated:</strong> {{ sync_state.metrics.alumni_updated or 0 }}</div>
                     <div>{{ icon_check(size=14) }} <strong>RSVPs Synced:</strong> {{ sync_state.metrics.responses_synced or 0 }}</div>
                     <div>{{ icon_money(size=14) }} <strong>Contributions Logged:</strong> {{ sync_state.metrics.contributions_logged or 0 }}</div>
+                    <div>{{ icon_money(size=14) }} <strong>Student Contributions Synced:</strong> {{ sync_state.metrics.student_contributions or 0 }}</div>
                 </div>
             </div>
         </div>
@@ -271,7 +311,7 @@ function runConnectionTest() {
             resultBox.style.backgroundColor = '#ECFDF5';
             resultBox.style.border = '1px solid #10B981';
             resultBox.style.color = '#065F46';
-            resultBox.innerHTML = `<strong>Connection Successful:</strong> ${data.message} (${data.total_records} rows detected)`;
+            resultBox.innerHTML = `<strong>Connection Successful:</strong> ${data.message}`;
         } else {
             resultBox.style.backgroundColor = '#FEF2F2';
             resultBox.style.border = '1px solid #EF4444';

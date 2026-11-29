@@ -285,8 +285,25 @@ def remove_expense(expense_id: int, user_id: Optional[int] = None) -> Optional[D
 
 # ---------- summary ----------
 
+def build_funds_breakdown(alumni_stats: Dict[str, Any], student_stats: Dict[str, Any]) -> Dict[str, Any]:
+    """Funds raised split by who gave them (alumni vs current students), with shares of the total."""
+    alumni = _money(alumni_stats.get("total_submitted_amount"))
+    students = _money(student_stats.get("total_submitted_amount"))
+    total = alumni + students
+    return {
+        "total": total,
+        "sources": [
+            {"key": "alumni", "label": "Alumni", "amount": alumni, "percent": _share(alumni, total),
+             "contributors": int(alumni_stats.get("distinct_contributors") or 0)},
+            {"key": "students", "label": "Students", "amount": students, "percent": _share(students, total),
+             "contributors": int(student_stats.get("distinct_contributors") or 0)},
+        ],
+    }
+
+
 def build_expense_summary(meet_id: int, meet_stats: Dict[str, Any], funds_contributed: Any = 0,
-                          expenses: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                          expenses: Optional[List[Dict[str, Any]]] = None,
+                          funds_breakdown: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Committed / paid / due per category plus per-person figures for the people the money is spent on."""
     expenses = expenses if expenses is not None else list_expenses(meet_id)
     alumni = int(meet_stats.get("total_attending_alumni") or 0)
@@ -346,6 +363,7 @@ def build_expense_summary(meet_id: int, meet_stats: Dict[str, Any], funds_contri
         "memento_per_alumnus": per(alumni_mementos, alumni),
         "spent_per_alumnus": per(committed, alumni),
         "funds_contributed": funds,
+        "funds_breakdown": funds_breakdown,
         "balance": funds - committed,
         "shortfall": max(committed - funds, _ZERO),
         "cash_in_hand": funds - paid,
@@ -357,7 +375,8 @@ def _share(part: Decimal, whole: Decimal) -> float:
 
 
 def build_public_expense_summary(meet_id: int, funds_contributed: Any = 0,
-                                 expenses: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+                                 expenses: Optional[List[Dict[str, Any]]] = None,
+                                 funds_breakdown: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Public-safe spending overview: totals, shortfall, category / audience allocations and line items.
 
     Vendors, notes and payment notes are internal and never included.
@@ -399,6 +418,7 @@ def build_public_expense_summary(meet_id: int, funds_contributed: Any = 0,
 
     return {
         "funds_raised": funds,
+        "funds_breakdown": funds_breakdown,
         "total_committed": committed,
         "total_paid": summary["total_paid"],
         "total_due": summary["total_due"],

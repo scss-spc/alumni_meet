@@ -249,7 +249,7 @@ def test_public_expenses_page_renders_without_private_details():
                          vendor="Secret Vendor", notes="internal note")]
     with app.test_client() as client,             patch("routes.public.get_current_meet_context",
                   return_value={"meet": {"id": 1, "name": "Continuum"}, "stats": {}}),             patch("routes.public.get_public_contributions_tracker",
-                  return_value={"stats": {"total_raised": 10000.0, "total_contributors": 4}, "contributors": []}),             patch("services.expense_service.list_expenses", return_value=expenses):
+                  return_value={"stats": {"total_raised": 10000.0, "total_contributors": 4}, "contributors": []}),             patch("routes.public.get_student_contribution_stats", return_value={}),              patch("services.expense_service.list_expenses", return_value=expenses):
         res = client.get("/expenses")
     html = res.get_data(as_text=True)
     assert res.status_code == 200
@@ -273,3 +273,13 @@ def test_public_ledger_merges_same_item_booked_for_several_groups():
     assert dinner["amount"] == Decimal("49250.00") and dinner["paid"] == Decimal("2500.00")
     assert dinner["status"] == "partial" and dinner["entries"] == 3
     assert p["entries"] == 4  # expense count still reflects every booking
+
+
+def test_funds_breakdown_splits_alumni_and_students():
+    from services.expense_service import build_funds_breakdown
+    b = build_funds_breakdown({"total_submitted_amount": 7500, "distinct_contributors": 3},
+                              {"total_submitted_amount": 2500, "distinct_contributors": 5})
+    assert b["total"] == 10000
+    alumni, students = b["sources"]
+    assert (alumni["key"], alumni["percent"], alumni["contributors"]) == ("alumni", 75.0, 3)
+    assert (students["key"], students["percent"], students["contributors"]) == ("students", 25.0, 5)
