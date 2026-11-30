@@ -225,7 +225,7 @@ def test_rows_sharing_a_placeholder_or_borrowed_email_become_separate_people():
 
     records = assign_identity_emails([
         rec(9, "Nishant Upadhyay", "nishant@gmail.com", "nishant@gmail.com"),
-        rec(16, "Ashish Yadav", "na@gmail.com", "NA"),                       # first claimant keeps it
+        rec(16, "Ashish Yadav", "na@gmail.com", "NA"),
         rec(20, "Shreya Rai", "shreya@gmail.com", "shreya@gmail.com"),
         rec(37, "Shruti Agrawal", "shreya@gmail.com", "shruti@gmail.com"),  # borrowed a friend's email
         rec(39, "Nishant  upadhyay ", "nishant@gmail.com", "nishant@gmail.com"),  # resubmission, same person
@@ -233,10 +233,10 @@ def test_rows_sharing_a_placeholder_or_borrowed_email_become_separate_people():
         rec(43, "Shekhar kagdiyal", "na@gmail.com", "shekhar@gmail.com"),
     ])
     emails = {r["row_number"]: r["email"] for r in records}
-    assert emails[16] == "na@gmail.com"
+    assert emails[16] == "ashish.yadav@no-email.invalid"  # a placeholder is never an identity
     assert emails[37] == "shruti@gmail.com"
     assert emails[9] == emails[39] == "nishant@gmail.com"
-    assert emails[42] == "amit.kumar.jha.2004@no-email.invalid"
+    assert emails[42] == "amit.kumar.jha@no-email.invalid"
     assert emails[43] == "shekhar@gmail.com"
     assert len({emails[k] for k in (16, 20, 37, 42, 43)}) == 5
 
@@ -251,7 +251,7 @@ def test_placeholder_login_email_uses_real_contact_email_and_results_are_stable(
                     {"row_number": 4, "full_name": "Ravi", "email": "test@gmail.com",
                      "contact_email": "", "graduation_year": None}]
     first = [r["email"] for r in assign_identity_emails(rows())]
-    assert first == ["priya@example.in", "test@gmail.com", "test@gmail.com"]
+    assert first == ["priya@example.in", "ravi@no-email.invalid", "ravi@no-email.invalid"]
     assert first == [r["email"] for r in assign_identity_emails(rows())]
 
 
@@ -284,3 +284,30 @@ def test_faculty_sheet_rows_are_normalized():
     records, col_map = normalize_faculty_rows(rows)
     assert col_map == {"full_name": "Faculty Name", "amount": "Contribution Amount"}
     assert records == [{"sheet_row": 2, "full_name": "Satish Sir", "amount": 1000.0}]
+
+
+
+def test_generated_identity_ignores_batch():
+    from services.sheets_service import assign_identity_emails
+    mk = lambda year: assign_identity_emails([{"row_number": 50, "full_name": "Raj  Bhatt", "email": "na@gmail.com",
+                                               "contact_email": "NA", "graduation_year": year}])[0]["email"]
+    assert mk(None) == mk(2004) == "raj.bhatt@no-email.invalid"
+
+
+def test_identity_reconciliation_keeps_edited_rows_and_drops_stale_duplicates():
+    from services.sync_service import plan_identity_reconciliation
+    alumni = [
+        {"id": 1, "full_name": "Raj Bhatt", "email": "raj.bhatt.na@no-email.invalid", "graduation_year": None},
+        {"id": 2, "full_name": "Raj Bhatt", "email": "raj.bhatt.2004@no-email.invalid", "graduation_year": 2004},
+        {"id": 3, "full_name": "Ashish Yadav", "email": "na@gmail.com", "graduation_year": 2019},
+        {"id": 4, "full_name": "Real Person", "email": "real@gmail.com", "graduation_year": 2010},  # not in sheet
+        {"id": 5, "full_name": "Gone Person", "email": "gone.person@no-email.invalid", "graduation_year": 2001},
+    ]
+    records = [
+        {"row_number": 51, "full_name": "Raj Bhatt", "email": "raj.bhatt@no-email.invalid", "graduation_year": 2004},
+        {"row_number": 15, "full_name": "ashish  yadav", "email": "ashish.yadav@no-email.invalid", "graduation_year": 2019},
+    ]
+    plan = plan_identity_reconciliation(records, alumni)
+    assert [(r["alumni"]["id"], r["new_email"]) for r in plan["renames"]] == [
+        (2, "raj.bhatt@no-email.invalid"), (3, "ashish.yadav@no-email.invalid")]
+    assert sorted(a["id"] for a in plan["deletions"]) == [1, 5]  # real-email records are never auto-deleted

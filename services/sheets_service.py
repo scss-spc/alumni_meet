@@ -176,9 +176,19 @@ def _name_key(name: str) -> str:
     return " ".join((name or "").split()).casefold()
 
 
-def _generated_email(name: str, year: Optional[int], row_number: Any) -> str:
+GENERATED_EMAIL_DOMAIN = "no-email.invalid"
+
+
+def name_key(name: str) -> str:
+    """Whitespace/case-insensitive form of a name, used to recognise the same person across edits."""
+    return _name_key(name)
+
+
+def _generated_email(name: str, row_number: Any) -> str:
+    """Stable identity for someone with no real email: based on the name only, so filling in or correcting
+    the batch later does not turn them into a new person."""
     slug = re.sub(r"[^a-z0-9]+", ".", _name_key(name)).strip(".") or f"row{row_number}"
-    return f"{slug}.{year or 'na'}@no-email.invalid"
+    return f"{slug}@{GENERATED_EMAIL_DOMAIN}"
 
 
 def assign_identity_emails(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -189,11 +199,13 @@ def assign_identity_emails(records: List[Dict[str, Any]]) -> List[Dict[str, Any]
     being overwritten and only the first contribution is kept.
 
     Rules (processed in sheet order, so results are stable between syncs):
-      * The first row to use an email keeps it. Later rows with the same email AND the same name are the
+      * The first row to use a real email keeps it. Later rows with the same email AND the same name are the
         same person (e.g. a resubmission).
-      * A placeholder login email is swapped for the row's own "Email ID" when that is a real address.
-      * A later row with the same email but a different name is someone else: it uses its "Email ID" if
-        that is free, otherwise a generated "<name>.<batch>@no-email.invalid" address.
+      * A placeholder login email (na@gmail.com, ...) is swapped for the row's own "Email ID" when that is a
+        real address. A placeholder is never used as an identity itself: which row "owns" it would change
+        whenever rows are edited.
+      * Rows with no usable real email get a generated "<name>@no-email.invalid" address (name only, so
+        adding the batch later keeps the same person).
     """
     owner: Dict[str, str] = {}  # email -> name key of the person who claimed it
 
@@ -206,11 +218,11 @@ def assign_identity_emails(records: List[Dict[str, Any]]) -> List[Dict[str, Any]
         contact = clean_email(rec.get("contact_email"))
         if is_placeholder_email(email) and contact and not is_placeholder_email(contact) and free_for(contact, name):
             email = contact
-        if not free_for(email, name):
+        if is_placeholder_email(email) or not free_for(email, name):
             if contact and not is_placeholder_email(contact) and free_for(contact, name):
                 email = contact
             else:
-                email = _generated_email(rec.get("full_name"), rec.get("graduation_year"), rec.get("row_number"))
+                email = _generated_email(rec.get("full_name"), rec.get("row_number"))
                 if not free_for(email, name):
                     email = email.replace("@", f".row{rec.get('row_number')}@")
         if email != rec.get("email"):

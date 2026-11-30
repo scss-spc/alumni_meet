@@ -5,10 +5,12 @@ from datetime import datetime
 from typing import Dict, Any, Optional, List
 
 from config import Config
-from services.sheets_service import GoogleSheetsConnector, normalize_student_rows, normalize_faculty_rows
+from services.sheets_service import (
+    GoogleSheetsConnector, normalize_student_rows, normalize_faculty_rows, is_placeholder_email, name_key
+)
 from db.students import replace_student_contributions
 from db.faculty import replace_faculty_contributions
-from db.alumni import get_alumnus_by_email, create_alumnus, update_alumnus
+from db.alumni import get_alumnus_by_email, create_alumnus, update_alumnus, list_alumni_identities, set_alumnus_email
 from db.meets import save_meet_response, get_active_meet
 from db.contributions import (
     create_contribution,
@@ -226,6 +228,46 @@ def perform_student_sync(meet_id: Optional[int] = None, triggered_by: str = "adm
     return perform_mirror_sync("students", meet_id, triggered_by, user_id)
 
 
+def plan_identity_reconciliation(records: List[Dict[str, Any]], alumni: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Line up database alumni with the sheet before syncing.
+
+    People without a real email are stored under a placeholder/generated address. When organizers edit such a
+    row (fill in the batch, swap na@gmail.com for a real email, ...) the address the sheet now produces differs
+    from the stored one. Without this step the sync would create a second person and keep the old one forever.
+
+    * renames:   an unmatched sheet row takes over the leftover placeholder record with the same name
+                 (same batch preferred), keeping its contributions and RSVP.
+    * deletions: placeholder records that still match no sheet row (e.g. the row was removed from the sheet).
+                 Records with real emails are never deleted automatically.
+    """
+    sheet_emails = {r["email"] for r in records}
+    by_email = {a["email"]: a for a in alumni}
+    spare = [a for a in alumni if is_placeholder_email(a["email"]) and a["email"] not in sheet_emails]
+    renames = []
+    for rec in records:
+        email = rec["email"]
+        if email in by_email:
+            continue
+        same_name = [a for a in spare if name_key(a["full_name"]) == name_key(rec["full_name"])]
+        if not same_name:
+            continue
+        pick = next((a for a in same_name if a.get("graduation_year") == rec.get("graduation_year")), same_name[-1])
+        spare.remove(pick)
+        by_email[email] = pick
+        renames.append({"alumni": pick, "new_email": email, "row_number": rec.get("row_number")})
+    return {"renames": renames, "deletions": spare}
+
+
+def preview_identity_reconciliation() -> Dict[str, Any]:
+    """Dry run of plan_identity_reconciliation against the live sheet and database (writes nothing)."""
+    connector = GoogleSheetsConnector(
+        sheet_id=Config.GOOGLE_SHEET_ID, sheet_name=Config.GOOGLE_SHEET_NAME, csv_url=Config.GOOGLE_SHEET_CSV_URL,
+        service_account_file=Config.GOOGLE_SERVICE_ACCOUNT_FILE, service_account_json=Config.GOOGLE_SERVICE_ACCOUNT_JSON
+    )
+    records, _ = connector.fetch_and_normalize()
+    return plan_identity_reconciliation(records, list_alumni_identities())
+
+
 def perform_sync(
     meet_id: Optional[int] = None,
     triggered_by: str = "scheduler",
@@ -272,7 +314,18 @@ def perform_sync(
             )
             records, col_map = connector.fetch_and_normalize()
 
+        # Step 1b: carry renamed placeholder identities over to their existing records (sheet data only)
+        plan = {"renames": [], "deletions": []}
+        if records_override is None and records:
+            plan = plan_identity_reconciliation(records, list_alumni_identities())
+            for item in plan["renames"]:
+                logger.info(f"Row {item['row_number']}: '{item['alumni']['full_name']}' now syncs as "
+                            f"{item['new_email']} (was {item['alumni']['email']}).")
+                set_alumnus_email(item["alumni"]["id"], item["new_email"])
+
         metrics = {
+            "identities_updated": len(plan["renames"]),
+            "stale_removed": 0,
             "total_rows": len(records),
             "alumni_created": 0,
             "alumni_updated": 0,
@@ -355,6 +408,17 @@ def perform_sync(
                 metrics["errors_count"] += 1
                 row_errors.append({"row": row_num, "email": rec.get("email"), "error": str(e)})
 
+        # Step 3: remove placeholder-only records that no longer match any sheet row
+        for stale in plan["deletions"]:
+            try:
+                from services.alumni_service import delete_single_alumnus
+                delete_single_alumnus(stale["id"], user_id=user_id)
+                metrics["stale_removed"] += 1
+                logger.info(f"Removed '{stale['full_name']}' ({stale['email']}): no longer in the sheet.")
+            except Exception as e:
+                metrics["errors_count"] += 1
+                row_errors.append({"row": "-", "email": stale["email"], "error": f"Could not remove stale record: {e}"})
+
         # Log audit trail
         sync_summary_str = json.dumps({
             "trigger": triggered_by,
@@ -380,6 +444,9 @@ def perform_sync(
             f"Synced {metrics['total_rows']} responses ({metrics['alumni_created']} new alumni, "
             f"{metrics['alumni_updated']} updated, {metrics['contributions_logged']} contributions)."
         )
+        if metrics["identities_updated"] or metrics["stale_removed"]:
+            _sync_state["message"] += (f" Matched {metrics['identities_updated']} edited row(s) to existing alumni; "
+                                       f"removed {metrics['stale_removed']} record(s) no longer in the sheet.")
         _sync_state["metrics"] = metrics
         _sync_state["column_mapping"] = col_map
         _sync_state["row_errors"] = row_errors

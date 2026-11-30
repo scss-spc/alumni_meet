@@ -300,3 +300,14 @@ def delete_alumnus_by_id(alumni_id: int) -> Optional[Dict[str, Any]]:
     finally:
         conn.close()
 
+
+
+def list_alumni_identities() -> List[Dict[str, Any]]:
+    """Minimal id/name/email/batch list of every alumnus (used by the sheet sync to reconcile identities)."""
+    sql = "SELECT id, full_name, email, graduation_year FROM alumni ORDER BY id"
+    return execute_query(sql, fetch_all=True) or []
+
+
+def set_alumnus_email(alumni_id: int, email: str) -> None:
+    """Change the email an alumnus is matched by (keeps their contributions, RSVP and settings)."""
+    execute_query("UPDATE alumni SET email = %s WHERE id = %s", (email, alumni_id), commit=True)
