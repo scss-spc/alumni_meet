@@ -5,8 +5,9 @@ from datetime import datetime
 from typing import Dict, Any, Optional, List
 
 from config import Config
-from services.sheets_service import GoogleSheetsConnector, normalize_student_rows
+from services.sheets_service import GoogleSheetsConnector, normalize_student_rows, normalize_faculty_rows
 from db.students import replace_student_contributions
+from db.faculty import replace_faculty_contributions
 from db.alumni import get_alumnus_by_email, create_alumnus, update_alumnus
 from db.meets import save_meet_response, get_active_meet
 from db.contributions import (
@@ -43,11 +44,94 @@ def get_sync_status() -> Dict[str, Any]:
     with _sync_lock:
         return dict(_sync_state)
 
-def test_sheet_connection() -> Dict[str, Any]:
+def _resolve_meet_id(meet_id: Optional[int]) -> int:
+    if meet_id:
+        return meet_id
+    active_meet = get_active_meet()
+    return active_meet["id"] if active_meet else Config.CURRENT_MEET_ID
+
+
+# Mirrored contribution sheets other than the alumni form. Each one replaces its table on every sync.
+MIRRORED_SHEETS: Dict[str, Dict[str, Any]] = {
+    "students": {
+        "label": "student", "plural": "student contributions", "env_var": "STUDENT_SHEET_ID",
+        "sheet_id": lambda: Config.STUDENT_SHEET_ID, "sheet_name": lambda: Config.STUDENT_SHEET_NAME,
+        "normalize": normalize_student_rows, "replace": replace_student_contributions,
+        "audit_action": "student_sheet_sync",
+    },
+    "teachers": {
+        "label": "faculty", "plural": "faculty contributions", "env_var": "FACULTY_SHEET_ID",
+        "sheet_id": lambda: Config.FACULTY_SHEET_ID, "sheet_name": lambda: Config.FACULTY_SHEET_NAME,
+        "normalize": normalize_faculty_rows, "replace": replace_faculty_contributions,
+        "audit_action": "faculty_sheet_sync",
+    },
+}
+
+# Telemetry per mirrored sheet (kept apart from the alumni sync state, which is read under the sync lock)
+_mirror_states: Dict[str, Dict[str, Any]] = {
+    key: {"last_sync_time": None, "status": "IDLE", "is_syncing": False, "synced": 0, "column_mapping": {},
+          "last_error": None, "message": f"No {cfg['label']} sheet sync performed yet in this session."}
+    for key, cfg in MIRRORED_SHEETS.items()
+}
+
+
+def get_mirror_sync_status(kind: str) -> Dict[str, Any]:
+    return dict(_mirror_states[kind])
+
+
+def get_student_sync_status() -> Dict[str, Any]:
+    return get_mirror_sync_status("students")
+
+
+def _fetch_mirror_records(kind: str):
+    cfg = MIRRORED_SHEETS[kind]
+    connector = GoogleSheetsConnector(
+        sheet_id=cfg["sheet_id"](),
+        sheet_name=cfg["sheet_name"](),
+        service_account_file=Config.GOOGLE_SERVICE_ACCOUNT_FILE,
+        service_account_json=Config.GOOGLE_SERVICE_ACCOUNT_JSON
+    )
+    raw_rows = connector.fetch_raw_data()
+    records, col_map = cfg["normalize"](raw_rows)
+    if raw_rows and not {"full_name", "amount"} <= set(col_map):
+        # Don't wipe the stored rows because the sheet came back in an unexpected shape.
+        raise ValueError(f"{cfg['label'].capitalize()} sheet columns not recognised "
+                         f"(found: {list(raw_rows[0].keys())[:6]}).")
+    return records, col_map
+
+
+def test_mirror_sheet_connection(kind: str) -> Dict[str, Any]:
+    """Read a mirrored sheet without writing to the DB."""
+    if not MIRRORED_SHEETS[kind]["sheet_id"]():
+        return {"configured": False, "success": True, "total_records": 0, "column_mapping": {}}
+    try:
+        records, col_map = _fetch_mirror_records(kind)
+        return {"configured": True, "success": True, "total_records": len(records),
+                "total_amount": sum(r["amount"] for r in records), "column_mapping": col_map}
+    except Exception as e:
+        logger.error(f"{kind} sheet connection test failed: {e}", exc_info=True)
+        return {"configured": True, "success": False, "error": str(e), "total_records": 0, "column_mapping": {}}
+
+
+def test_student_sheet_connection() -> Dict[str, Any]:
+    return test_mirror_sheet_connection("students")
+
+
+def test_sheet_connection(sheet: str = "alumni") -> Dict[str, Any]:
     """
-    Test connectivity to the configured Google Sheet without writing to DB.
+    Test connectivity to one Google Sheet ("alumni", "students" or "teachers") without writing to DB.
     Returns connection diagnosis, row count, and detected column mapping.
     """
+    if sheet in MIRRORED_SHEETS:
+        cfg = MIRRORED_SHEETS[sheet]
+        result = test_mirror_sheet_connection(sheet)
+        if not result["configured"]:
+            return {"success": False, "error": f"{cfg['env_var']} is not configured.", "column_mapping": {}}
+        if result["success"]:
+            result["message"] = (f"Connected to the {cfg['label']} sheet. Found {result['total_records']} "
+                                 f"contributions (₹{result['total_amount']:,.2f}).")
+        return result
+
     connector = GoogleSheetsConnector(
         sheet_id=Config.GOOGLE_SHEET_ID,
         sheet_name=Config.GOOGLE_SHEET_NAME,
@@ -56,83 +140,103 @@ def test_sheet_connection() -> Dict[str, Any]:
         service_account_json=Config.GOOGLE_SERVICE_ACCOUNT_JSON
     )
 
-    student = test_student_sheet_connection()
     try:
         records, col_map = connector.fetch_and_normalize()
-        message = f"Alumni sheet: {len(records)} valid response rows."
-        if student["configured"]:
-            message += (f" Student sheet: {student['total_records']} contributions." if student["success"]
-                        else f" Student sheet failed: {student['error']}")
         return {
-            "success": student["success"],
-            "message": message,
-            "error": None if student["success"] else f"Alumni sheet OK ({len(records)} rows). Student sheet: {student['error']}",
+            "success": True,
+            "message": f"Connected to the alumni sheet. Found {len(records)} valid response rows.",
             "total_records": len(records),
             "column_mapping": col_map,
-            "student": student,
             "sample": records[:2] if records else []
         }
     except Exception as e:
         logger.error(f"Sheet connection test failed: {e}", exc_info=True)
-        error = f"Alumni sheet: {e}"
-        if student["configured"]:
-            error += (f" | Student sheet OK ({student['total_records']} contributions)." if student["success"]
-                      else f" | Student sheet: {student['error']}")
         return {
             "success": False,
-            "error": error,
+            "error": str(e),
             "sheet_id": Config.GOOGLE_SHEET_ID,
-            "student": student,
             "has_service_account": bool(Config.GOOGLE_SERVICE_ACCOUNT_FILE or Config.GOOGLE_SERVICE_ACCOUNT_JSON)
         }
 
 
-def _fetch_student_records():
-    connector = GoogleSheetsConnector(
-        sheet_id=Config.STUDENT_SHEET_ID,
-        sheet_name=Config.STUDENT_SHEET_NAME,
-        service_account_file=Config.GOOGLE_SERVICE_ACCOUNT_FILE,
-        service_account_json=Config.GOOGLE_SERVICE_ACCOUNT_JSON
-    )
-    raw_rows = connector.fetch_raw_data()
-    records, col_map = normalize_student_rows(raw_rows)
-    if raw_rows and not {"full_name", "amount"} <= set(col_map):
-        # Don't wipe the stored rows because the sheet came back in an unexpected shape.
-        raise ValueError(f"Student sheet columns not recognised (found: {list(raw_rows[0].keys())[:6]}).")
-    return records, col_map
+def sync_mirror_sheet(kind: str, meet_id: int) -> Dict[str, Any]:
+    """Mirror one sheet into its table. No-op when it is not configured."""
+    if not MIRRORED_SHEETS[kind]["sheet_id"]():
+        return {"configured": False, "synced": 0}
+    records, col_map = _fetch_mirror_records(kind)
+    logger.info(f"Detected {kind} sheet column mappings: {col_map}")
+    synced = MIRRORED_SHEETS[kind]["replace"](meet_id, records)
+    return {"configured": True, "synced": synced, "column_mapping": col_map}
 
-
-def test_student_sheet_connection() -> Dict[str, Any]:
-    """Read the students' contribution sheet without writing to the DB."""
-    if not Config.STUDENT_SHEET_ID:
-        return {"configured": False, "success": True, "total_records": 0, "column_mapping": {}}
-    try:
-        records, col_map = _fetch_student_records()
-        return {"configured": True, "success": True, "total_records": len(records),
-                "total_amount": sum(r["amount"] for r in records), "column_mapping": col_map}
-    except Exception as e:
-        logger.error(f"Student sheet connection test failed: {e}", exc_info=True)
-        return {"configured": True, "success": False, "error": str(e), "total_records": 0, "column_mapping": {}}
 
 def sync_student_contributions(meet_id: int) -> Dict[str, Any]:
-    """Mirror the students' contribution sheet into student_contributions. No-op when it is not configured."""
-    if not Config.STUDENT_SHEET_ID:
-        return {"configured": False, "synced": 0}
-    records, col_map = _fetch_student_records()
-    logger.info(f"Detected student sheet column mappings: {col_map}")
-    synced = replace_student_contributions(meet_id, records)
-    return {"configured": True, "synced": synced, "column_mapping": col_map}
+    return sync_mirror_sheet("students", meet_id)
+
+
+def _run_mirror_sync(kind: str, meet_id: int, triggered_by: str, user_id: Optional[int]) -> Dict[str, Any]:
+    """Sync one mirrored sheet and record telemetry + audit. Never raises. Caller holds the sync lock."""
+    cfg = MIRRORED_SHEETS[kind]
+    st = _mirror_states[kind]
+    st.update(is_syncing=True, status="RUNNING", last_error=None,
+              message=f"{cfg['label'].capitalize()} sheet sync started (Trigger: {triggered_by})...")
+    try:
+        result = sync_mirror_sheet(kind, meet_id)
+        if not result["configured"]:
+            st.update(status="IDLE", message=f"{cfg['env_var']} is not configured; {cfg['label']} sheet skipped.")
+            return {"success": True, "configured": False, "message": st["message"]}
+        st.update(status="SUCCESS", synced=result["synced"], column_mapping=result.get("column_mapping") or {},
+                  message=f"Synced {result['synced']} {cfg['plural']}.")
+        outcome = {"success": True, "configured": True, "synced": result["synced"], "message": st["message"]}
+    except Exception as e:
+        logger.error(f"{kind} sheet sync failed: {e}", exc_info=True)
+        st.update(status="ERROR", last_error=str(e), message=f"{cfg['label'].capitalize()} sheet sync failed: {e}")
+        outcome = {"success": False, "configured": True, "error": str(e)}
+    finally:
+        st["is_syncing"] = False
+        st["last_sync_time"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        log_audit_action(action=cfg["audit_action"], entity_type="google_sheet", entity_id=meet_id, user_id=user_id,
+                         new_value=json.dumps({"trigger": triggered_by, **{k: v for k, v in outcome.items() if k != "message"}}))
+    except Exception as audit_err:
+        logger.warning(f"Could not write audit log for {kind} sync: {audit_err}")
+    return outcome
+
+
+def perform_mirror_sync(kind: str, meet_id: Optional[int] = None, triggered_by: str = "admin",
+                        user_id: Optional[int] = None) -> Dict[str, Any]:
+    """Sync only one mirrored sheet ("students" or "teachers")."""
+    if not _sync_lock.acquire(blocking=False):
+        return {"success": False, "error": "A synchronization process is already in progress.", "status": "RUNNING"}
+    try:
+        return _run_mirror_sync(kind, _resolve_meet_id(meet_id), triggered_by, user_id)
+    except Exception as e:  # e.g. meet lookup failed
+        logger.error(f"{kind} sync failed: {e}", exc_info=True)
+        return {"success": False, "error": str(e)}
+    finally:
+        _sync_lock.release()
+        try:
+            from routes.public import clear_public_cache
+            clear_public_cache()
+        except Exception:
+            pass
+
+
+def perform_student_sync(meet_id: Optional[int] = None, triggered_by: str = "admin",
+                         user_id: Optional[int] = None) -> Dict[str, Any]:
+    return perform_mirror_sync("students", meet_id, triggered_by, user_id)
 
 
 def perform_sync(
     meet_id: Optional[int] = None,
     triggered_by: str = "scheduler",
     user_id: Optional[int] = None,
-    records_override: Optional[List[Dict[str, Any]]] = None
+    records_override: Optional[List[Dict[str, Any]]] = None,
+    include_students: bool = True
 ) -> Dict[str, Any]:
     """
     Execute full sync pipeline from Google Sheet responses into the database.
-    Thread-safe and atomic per-alumnus.
+    Thread-safe and atomic per-alumnus. Also syncs the student and faculty sheets unless include_students=False
+    (the alumni page's "Sync Now" syncs only the alumni sheet).
     """
     global _sync_state
 
@@ -150,10 +254,7 @@ def perform_sync(
         _sync_state["message"] = f"Synchronization started (Trigger: {triggered_by})..."
         _sync_state["last_error"] = None
 
-        target_meet_id = meet_id or Config.CURRENT_MEET_ID
-        active_meet = get_active_meet()
-        if active_meet and not meet_id:
-            target_meet_id = active_meet["id"]
+        target_meet_id = _resolve_meet_id(meet_id)
 
         logger.info(f"Starting Google Sheet Sync for Meet ID {target_meet_id} (Trigger: {triggered_by})")
 
@@ -254,21 +355,6 @@ def perform_sync(
                 metrics["errors_count"] += 1
                 row_errors.append({"row": row_num, "email": rec.get("email"), "error": str(e)})
 
-        # Step 3: Students' contribution sheet (independent: a failure here must not undo the alumni sync)
-        student_error = None
-        student_col_map: Dict[str, str] = {}
-        if records_override is None:
-            try:
-                student_result = sync_student_contributions(target_meet_id)
-                if student_result["configured"]:
-                    metrics["student_contributions"] = student_result["synced"]
-                    student_col_map = student_result.get("column_mapping") or {}
-            except Exception as e:
-                student_error = str(e)
-                logger.error(f"Student sheet sync failed: {e}", exc_info=True)
-                metrics["errors_count"] += 1
-                row_errors.append({"row": "-", "email": "student sheet", "error": student_error})
-
         # Log audit trail
         sync_summary_str = json.dumps({
             "trigger": triggered_by,
@@ -294,14 +380,8 @@ def perform_sync(
             f"Synced {metrics['total_rows']} responses ({metrics['alumni_created']} new alumni, "
             f"{metrics['alumni_updated']} updated, {metrics['contributions_logged']} contributions)."
         )
-        if "student_contributions" in metrics:
-            _sync_state["message"] += f" Student sheet: {metrics['student_contributions']} contributions."
-        elif student_error:
-            _sync_state["message"] += f" Student sheet failed: {student_error}"
         _sync_state["metrics"] = metrics
         _sync_state["column_mapping"] = col_map
-        _sync_state["student_column_mapping"] = student_col_map
-        _sync_state["student_error"] = student_error
         _sync_state["row_errors"] = row_errors
 
         logger.info(f"Sync complete: {_sync_state['message']}")
@@ -327,6 +407,13 @@ def perform_sync(
 
     finally:
         _sync_state["is_syncing"] = False
+        # The student sheet is independent: it runs even when the alumni sheet failed.
+        if include_students and records_override is None:
+            for kind in MIRRORED_SHEETS:
+                try:
+                    _run_mirror_sync(kind, _resolve_meet_id(meet_id), triggered_by, user_id)
+                except Exception as e:
+                    logger.error(f"{kind} sheet sync could not start: {e}")
         _sync_lock.release()
         # New responses/contributions should show on public pages straight away.
         try:

@@ -274,3 +274,13 @@ def test_student_sheet_rows_are_normalized():
     assert rec["full_name"] == "Nistha Mitra" and rec["amount"] == 350.0 and rec["graduation_year"] == 2028
     assert rec["enrollment_no"] == "26/10/JC/018" and rec["upi_id"] == "a@upi" and rec["question"] is None
     assert rec["submitted_at"].year == 2026 and rec["sheet_row"] == 2
+
+
+def test_faculty_sheet_rows_are_normalized():
+    from services.sheets_service import normalize_faculty_rows
+    rows = [{"Faculty Name": "Satish  Sir ", "Contribution Amount": "₹1,000"},
+            {"Faculty Name": "", "Contribution Amount": ""},
+            {"Faculty Name": "No Amount", "Contribution Amount": ""}]
+    records, col_map = normalize_faculty_rows(rows)
+    assert col_map == {"full_name": "Faculty Name", "amount": "Contribution Amount"}
+    assert records == [{"sheet_row": 2, "full_name": "Satish Sir", "amount": 1000.0}]

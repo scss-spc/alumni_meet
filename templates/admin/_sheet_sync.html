@@ -1,0 +1,142 @@
+{#- Google Sheet sync panel for one contributions group. Expects: sheet, sync_state, scheduler_info, sync_logs. -#}
+{% from "macros/icons.html" import icon_sync %}
+<div class="admin-card sheet-sync-card">
+    <div class="card-header">
+        <span class="card-title" style="display: inline-flex; align-items: center; gap: 0.45rem;">
+            {{ icon_sync(size=16) }} Google Sheet Sync · {{ sheet.title }}
+        </span>
+        <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
+            {% if sync_state.status == 'SUCCESS' %}
+                <span class="badge badge-verified">Healthy</span>
+            {% elif sync_state.status == 'PARTIAL_SUCCESS' %}
+                <span class="badge badge-under_review">Partial</span>
+            {% elif sync_state.status == 'RUNNING' %}
+                <span class="badge badge-under_review">Syncing…</span>
+            {% elif sync_state.status == 'ERROR' %}
+                <span class="badge badge-rejected">Error</span>
+            {% else %}
+                <span class="badge">Not synced this session</span>
+            {% endif %}
+            <button type="button" class="btn btn-secondary btn-sm" id="btnTestConn" onclick="runConnectionTest()" {% if not sheet.configured %}disabled{% endif %}>Test Connection</button>
+        </div>
+    </div>
+    <div class="card-body">
+        {% if not sheet.configured %}
+            <p style="margin: 0 0 1rem; color: #F5C26B; font-size: 0.88rem;">
+                No sheet configured. Set <code>{{ sheet.env_var }}</code> in the environment and restart the app.
+            </p>
+        {% endif %}
+        <div class="sheet-sync-summary">
+            <div>
+                <div class="stat-label">Last Sync</div>
+                <div class="sheet-sync-value">{{ sync_state.last_sync_time or 'Not yet this session' }}</div>
+            </div>
+            <div>
+                <div class="stat-label">Auto-Sync</div>
+                <div class="sheet-sync-value">
+                    {% if scheduler_info.is_active %}Every {{ scheduler_info.interval_hours }}h{% if scheduler_info.next_run_time %} · next {{ scheduler_info.next_run_time }}{% endif %}{% else %}Inactive{% endif %}
+                </div>
+            </div>
+            {% for label, value in sheet.metrics %}
+                <div>
+                    <div class="stat-label">{{ label }}</div>
+                    <div class="sheet-sync-value">{{ value }}</div>
+                </div>
+            {% endfor %}
+        </div>
+        <p style="font-size: 0.85rem; color: var(--admin-text-muted); margin: 0.9rem 0 0;">{{ sync_state.message }}</p>
+        {% if sync_state.last_error %}
+            <p style="margin: 0.5rem 0 0;"><code style="color: #FF8A80; font-size: 0.82rem;">{{ sync_state.last_error }}</code></p>
+        {% endif %}
+
+        <div id="testResultBox" style="display: none; padding: 0.85rem 1rem; border-radius: 6px; font-size: 0.88rem; margin-top: 1rem;"></div>
+
+        <details class="sheet-sync-details">
+            <summary>Sheet settings, field mapping &amp; history</summary>
+            <div class="table-responsive" style="margin-top: 0.75rem;">
+                <table class="admin-table">
+                    <tbody>
+                        {% for label, value in sheet.rows %}
+                            <tr>
+                                <td style="width: 40%; font-weight: 600;">{{ label }}</td>
+                                <td><code>{{ value }}</code></td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <h5 class="sheet-sync-h">Auto-Detected Google Form Fields</h5>
+            {% if sync_state.column_mapping %}
+                <div class="table-responsive" style="max-height: 280px; overflow-y: auto;">
+                    <table class="admin-table">
+                        <thead><tr><th>Database Field</th><th>Form Question Header</th></tr></thead>
+                        <tbody>
+                            {% for db_col, form_col in sync_state.column_mapping.items() %}
+                                <tr>
+                                    <td><code>{{ db_col }}</code></td>
+                                    <td style="font-size: 0.85rem; color: var(--color-gold);">{{ form_col }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p style="color: var(--admin-text-muted); font-size: 0.85rem; margin: 0;">Run a sync to display the detected columns.</p>
+            {% endif %}
+
+            <h5 class="sheet-sync-h">Recent Syncs</h5>
+            {% if sync_logs %}
+                <div class="table-responsive">
+                    <table class="admin-table">
+                        <thead><tr><th>Timestamp</th><th>Triggered By</th><th>Details</th></tr></thead>
+                        <tbody>
+                            {% for log in sync_logs %}
+                                <tr>
+                                    <td style="white-space: nowrap;">{{ log.created_at }}</td>
+                                    <td>{{ log.user_name or 'Background Scheduler' }}</td>
+                                    <td><code style="font-size: 0.75rem; word-break: break-all;">{{ log.new_value }}</code></td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p style="color: var(--admin-text-muted); font-size: 0.85rem; margin: 0;">No syncs recorded yet.</p>
+            {% endif %}
+
+            <p style="font-size: 0.8rem; color: var(--admin-text-muted); margin: 1rem 0 0;">
+                The sheet must be shared as <em>"Anyone with the link can view"</em>, or readable by the service account in <code>GOOGLE_SERVICE_ACCOUNT_FILE</code>.
+                The daily auto-sync updates all three sheets (alumni, students, faculty).
+            </p>
+        </details>
+    </div>
+</div>
+
+<script>
+function runConnectionTest() {
+    const btn = document.getElementById('btnTestConn');
+    const box = document.getElementById('testResultBox');
+    btn.disabled = true;
+    btn.innerText = 'Testing...';
+    box.style.display = 'none';
+    const show = (ok, html) => {
+        btn.disabled = false;
+        btn.innerText = 'Test Connection';
+        box.style.display = 'block';
+        box.style.backgroundColor = ok ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)';
+        box.style.border = ok ? '1px solid #10B981' : '1px solid #EF4444';
+        box.style.color = ok ? '#7EE2A8' : '#FFB4AB';
+        box.innerHTML = html;
+    };
+    fetch('{{ url_for("api.api_test_sheet_connection", sheet=sheet.key) }}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+    })
+    .then(res => res.json())
+    .then(data => data.success
+        ? show(true, `<strong>Connection Successful:</strong> ${data.message}`)
+        : show(false, `<strong>Connection Failed:</strong> ${data.error}`))
+    .catch(err => show(false, `<strong>Network Error:</strong> ${err.message}`));
+}
+</script>

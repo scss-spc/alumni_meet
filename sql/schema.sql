@@ -160,3 +160,15 @@ CREATE TABLE IF NOT EXISTS `student_contributions` (
     `synced_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     KEY `idx_student_contrib_meet` (`meet_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Contributions from faculty / teachers, mirrored from the faculty Google Sheet (name + amount)
+CREATE TABLE IF NOT EXISTS `faculty_contributions` (
+    `id` BIGINT AUTO_INCREMENT PRIMARY KEY,
+    `meet_id` BIGINT NOT NULL,
+    `sheet_row` INT NULL,
+    `full_name` VARCHAR(200) NOT NULL,
+    `amount` DECIMAL(12, 2) NOT NULL DEFAULT 0,
+    `currency` CHAR(3) NOT NULL DEFAULT 'INR',
+    `synced_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY `idx_faculty_contrib_meet` (`meet_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

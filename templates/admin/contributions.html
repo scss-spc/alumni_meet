@@ -1,10 +1,20 @@
 {% extends "admin/base.html" %}
-{% from "macros/icons.html" import icon_external %}
+{% from "macros/icons.html" import icon_external, icon_sync %}
 
-{% block title %}Contributions{% endblock %}
-{% block page_title %}Contributions{% endblock %}
+{% set group_labels = {'alumni': 'Alumni', 'students': 'Students', 'teachers': 'Teachers'} %}
+{% set list_endpoint = {'students': 'admin.student_contributions', 'teachers': 'admin.teacher_contributions'}.get(group, 'admin.contributions') %}
+
+{% block title %}{{ {'alumni': 'Alumni', 'students': 'Student', 'teachers': 'Teacher'}[group] }} Contributions{% endblock %}
+{% block page_title %}Contributions · {{ group_labels[group] }}{% endblock %}
 
 {% block topbar_actions %}
+    {% if sheet is defined %}
+        <form method="POST" action="{{ url_for(list_endpoint) }}" style="margin: 0;">
+            <button type="submit" class="btn btn-primary btn-sm" {% if sync_state.is_syncing or not sheet.configured %}disabled{% endif %}>
+                {{ icon_sync(size=14) }} {{ 'Sync In Progress…' if sync_state.is_syncing else 'Sync ' ~ group_labels[group] ~ ' Sheet' }}
+            </button>
+        </form>
+    {% endif %}
     {% if session.get('user_role') == 'admin' and group == 'alumni' %}
         <form method="POST" action="{{ url_for('admin.deduplicate_contributions_route') }}" style="margin: 0;" onsubmit="return confirm('Scan and remove duplicate contribution submissions?');">
             <button type="submit" class="btn btn-secondary btn-sm" style="color: var(--color-muted); font-weight: 500;">
@@ -20,37 +30,36 @@
     <div class="stat-tile">
         <div class="stat-label">Total Contributed</div>
         <div class="stat-number success">{{ combined_total | currency_inr }}</div>
-        <div class="stat-sub">Alumni + students</div>
+        <div class="stat-sub">Alumni + students + teachers</div>
     </div>
-    <div class="stat-tile">
-        <div class="stat-label">From Alumni</div>
+    <a href="{{ url_for('admin.contributions') }}" class="stat-tile stat-tile-link {% if group == 'alumni' %}is-current{% endif %}">
+        <div class="stat-label">Alumni</div>
         <div class="stat-number">{{ alumni_stats.total_submitted_amount | currency_inr }}</div>
         <div class="stat-sub">{{ alumni_stats.total_submissions }} submissions from {{ alumni_stats.distinct_contributors }} alumni</div>
-    </div>
-    <div class="stat-tile">
-        <div class="stat-label">From Students</div>
+    </a>
+    <a href="{{ url_for('admin.student_contributions') }}" class="stat-tile stat-tile-link {% if group == 'students' %}is-current{% endif %}">
+        <div class="stat-label">Students</div>
         <div class="stat-number">{{ student_stats.total_submitted_amount | currency_inr }}</div>
-        <div class="stat-sub">{{ student_stats.total_submissions }} submissions from {{ student_stats.distinct_contributors }} students{% if not student_sheet_configured %} · student sheet not configured{% endif %}</div>
-    </div>
+        <div class="stat-sub">{{ student_stats.total_submissions }} submissions from {{ student_stats.distinct_contributors }} students</div>
+    </a>
+    <a href="{{ url_for('admin.teacher_contributions') }}" class="stat-tile stat-tile-link {% if group == 'teachers' %}is-current{% endif %}">
+        <div class="stat-label">Teachers</div>
+        <div class="stat-number">{{ teacher_stats.total_submitted_amount | currency_inr }}</div>
+        <div class="stat-sub">{{ teacher_stats.total_submissions }} contributions from {{ teacher_stats.distinct_contributors }} faculty</div>
+    </a>
 </div>
 
-<!-- Alumni / Students + Search -->
+
+{% include "admin/_sheet_sync.html" %}
+
+<!-- Search -->
 <div class="admin-card">
-    <div class="card-body expense-filters">
-        <a href="{{ url_for('admin.contributions') }}" class="expense-chip {% if group == 'alumni' %}active{% endif %}">
-            Alumni <span>{{ alumni_stats.total_submitted_amount | currency_inr }}</span>
-        </a>
-        <a href="{{ url_for('admin.contributions', group='students') }}" class="expense-chip {% if group == 'students' %}active{% endif %}">
-            Students <span>{{ student_stats.total_submitted_amount | currency_inr }}</span>
-        </a>
-    </div>
-    <div class="card-body" style="padding-top: 0;">
-        <form method="GET" action="{{ url_for('admin.contributions') }}" style="display: flex; flex-wrap: wrap; gap: 1rem; align-items: center;">
-            {% if group == 'students' %}<input type="hidden" name="group" value="students">{% endif %}
+    <div class="card-body">
+        <form method="GET" action="{{ url_for(list_endpoint) }}" style="display: flex; flex-wrap: wrap; gap: 1rem; align-items: center;">
             <input
                 type="text"
                 name="search"
-                placeholder="{{ 'Search by student name, email, enrollment no. or UTR...' if group == 'students' else 'Search by alumnus name, email, or UTR...' }}"
+                placeholder="{{ {'students': 'Search by student name, email, enrollment no. or UTR...', 'teachers': 'Search by faculty name...'}.get(group, 'Search by alumnus name, email, or UTR...') }}"
                 value="{{ current_search }}"
                 class="form-control"
                 style="flex: 1; min-width: 250px;"
@@ -58,18 +67,46 @@
 
             <button type="submit" class="btn btn-primary">Search</button>
             {% if current_search %}
-                <a href="{{ url_for('admin.contributions', group=group if group == 'students' else None) }}" class="btn btn-secondary">Reset</a>
+                <a href="{{ url_for(list_endpoint) }}" class="btn btn-secondary">Reset</a>
             {% endif %}
         </form>
-        {% if group == 'students' %}
+        {% if group in ('students', 'teachers') %}
             <p style="font-size: 0.8rem; color: var(--admin-text-muted); margin: 0.75rem 0 0;">
-                Mirrored from the students' contribution sheet on every sync. To fix or remove an entry, edit the sheet and run Sync.
+                Mirrored from the {{ 'students\' contribution' if group == 'students' else 'faculty' }} sheet on every sync. To fix or remove an entry, edit the sheet and run Sync.
             </p>
         {% endif %}
     </div>
 </div>
 
-{% if group == 'students' %}
+{% if group == 'teachers' %}
+<!-- Faculty Contributions Table -->
+<div class="admin-card">
+    <div class="card-body" style="padding: 0;">
+        <div class="table-responsive">
+            <table class="admin-table">
+                <thead>
+                    <tr><th>Faculty</th><th>Amount</th><th>Sheet Row</th></tr>
+                </thead>
+                <tbody>
+                    {% for c in data.records %}
+                        <tr>
+                            <td><strong>{{ c.full_name }}</strong></td>
+                            <td><strong>{{ c.amount | currency_inr }}</strong></td>
+                            <td><span style="font-size: 0.8rem; color: var(--color-muted);">{{ c.sheet_row or '—' }}</span></td>
+                        </tr>
+                    {% else %}
+                        <tr>
+                            <td colspan="3" style="text-align: center; color: var(--color-muted); padding: 2.5rem;">
+                                No faculty contributions yet{% if not sheet.configured %}. Set FACULTY_SHEET_ID in the environment and run Sync{% else %}. Click "Sync Teachers Sheet" to pull them in{% endif %}.
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% elif group == 'students' %}
 <!-- Student Contributions Table -->
 <div class="admin-card">
     <div class="card-body" style="padding: 0;">
@@ -114,7 +151,7 @@
                     {% else %}
                         <tr>
                             <td colspan="5" style="text-align: center; color: var(--color-muted); padding: 2.5rem;">
-                                No student contributions yet{% if not student_sheet_configured %}. Set STUDENT_SHEET_ID in the environment and run Sync{% endif %}.
+                                No student contributions yet{% if not sheet.configured %}. Set STUDENT_SHEET_ID in the environment and run Sync{% endif %}.
                             </td>
                         </tr>
                     {% endfor %}
@@ -209,18 +246,19 @@
         <ul class="pagination">
             {% if data.page > 1 %}
                 <li class="page-item">
-                    <a class="page-link" href="{{ url_for('admin.contributions', page=data.page-1, search=current_search or None, group=group if group == 'students' else None) }}">Previous</a>
+                    <a class="page-link" href="{{ url_for(list_endpoint, page=data.page-1, search=current_search or None) }}">Previous</a>
                 </li>
             {% endif %}
             <li class="page-item active"><span class="page-link">{{ data.page }}</span></li>
             {% if data.page < data.total_pages %}
                 <li class="page-item">
-                    <a class="page-link" href="{{ url_for('admin.contributions', page=data.page+1, search=current_search or None, group=group if group == 'students' else None) }}">Next</a>
+                    <a class="page-link" href="{{ url_for(list_endpoint, page=data.page+1, search=current_search or None) }}">Next</a>
                 </li>
             {% endif %}
         </ul>
     </div>
 {% endif %}
+
 
 <!-- Delete Contribution Modal -->
 <div class="modal-overlay" id="deleteContribModal">

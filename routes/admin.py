@@ -1,5 +1,6 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session
 from config import Config
+from typing import Any, Dict
 from services.auth_service import (
     authenticate_user,
     login_user_session,
@@ -21,7 +22,9 @@ from services.contribution_service import (
     clean_duplicate_contributions
 )
 from services.drive_service import get_drive_preview_url, get_drive_thumbnail_url
-from services.sync_service import get_sync_status, perform_sync, test_sheet_connection
+from services.sync_service import (
+    get_sync_status, get_mirror_sync_status, perform_sync, perform_mirror_sync, test_sheet_connection
+)
 from services.scheduler_service import get_scheduler_info
 from services.gallery_service import (
     get_admin_gallery,
@@ -32,6 +35,11 @@ from services.gallery_service import (
 )
 from db.meets import get_meet_responses_admin
 from db.contributions import get_contribution_stats
+from db.faculty import (
+    get_faculty_contributions,
+    get_faculty_contributions_count,
+    get_faculty_contribution_stats
+)
 from db.students import (
     get_student_contributions,
     get_student_contributions_count,
@@ -129,28 +137,8 @@ def dashboard():
 @admin_bp.route("/sync", methods=["GET", "POST"])
 @login_required
 def sync_management():
-    """Google Sheet synchronization management and trigger page."""
-    if request.method == "POST":
-        action = request.form.get("action")
-        if action == "sync_now":
-            result = perform_sync(triggered_by="admin_sync_page", user_id=session.get("user_id"))
-            if result.get("success"):
-                flash(result.get("message", "Sync executed successfully."), "success")
-            else:
-                flash(f"Sync failed: {result.get('error')}", "danger")
-            return redirect(url_for("admin.sync_management"))
-
-    sync_state = get_sync_status()
-    scheduler_info = get_scheduler_info()
-    all_audit_logs = get_recent_audit_logs(limit=30)
-    sync_logs = [log for log in all_audit_logs if log.get("action") == "google_sheet_sync"]
-
-    return render_template(
-        "admin/sync.html",
-        sync_state=sync_state,
-        scheduler_info=scheduler_info,
-        sync_logs=sync_logs
-    )
+    """Sheet sync now lives on each contributions page (Alumni / Students)."""
+    return redirect(url_for("admin.contributions"))
 
 @admin_bp.route("/alumni")
 @login_required
@@ -232,49 +220,136 @@ def delete_alumnus(alumni_id: int):
     return redirect(url_for("admin.alumni_list"))
 
 
-@admin_bp.route("/contributions")
-@login_required
-def contributions():
-    """Contribution list with search, split into alumni and student contributions."""
-    search = request.args.get("search", "").strip() or None
-    page = max(1, request.args.get("page", 1, type=int))
-    group = "students" if request.args.get("group") == "students" else "alumni"
-
+def _contribution_totals() -> Dict[str, Any]:
     alumni_stats = get_contribution_stats()
     student_stats = get_student_contribution_stats()
-    if group == "students":
-        per_page = 25
-        total = get_student_contributions_count(search=search)
-        data = {
-            "records": get_student_contributions(search=search, limit=per_page, offset=(page - 1) * per_page),
-            "total_count": total,
-            "page": page,
-            "per_page": per_page,
-            "total_pages": max(1, (total + per_page - 1) // per_page),
-            "stats": student_stats,
+    teacher_stats = get_faculty_contribution_stats()
+    return {
+        "alumni_stats": alumni_stats,
+        "student_stats": student_stats,
+        "teacher_stats": teacher_stats,
+        "combined_total": sum(float(st.get("total_submitted_amount") or 0)
+                              for st in (alumni_stats, student_stats, teacher_stats)),
+    }
+
+
+def _sheet_sync_context(group: str) -> Dict[str, Any]:
+    """Settings, status, field mapping and history for the sheet behind a contributions group."""
+    scheduler_info = get_scheduler_info()
+    if group == "teachers":
+        state = get_mirror_sync_status("teachers")
+        sheet = {
+            "key": "teachers", "title": "Faculty Contributions Sheet", "env_var": "FACULTY_SHEET_ID",
+            "configured": bool(Config.FACULTY_SHEET_ID),
+            "rows": [("Sheet ID (FACULTY_SHEET_ID)", Config.FACULTY_SHEET_ID or "Not Configured"),
+                     ("Tab (FACULTY_SHEET_NAME)", Config.FACULTY_SHEET_NAME)],
+            "metrics": [("Faculty Contributions Synced", state.get("synced") or 0)],
+            "audit_action": "faculty_sheet_sync",
+        }
+    elif group == "students":
+        state = get_mirror_sync_status("students")
+        sheet = {
+            "key": "students", "title": "Student Contributions Sheet", "env_var": "STUDENT_SHEET_ID",
+            "configured": bool(Config.STUDENT_SHEET_ID),
+            "rows": [("Sheet ID (STUDENT_SHEET_ID)", Config.STUDENT_SHEET_ID or "Not Configured"),
+                     ("Responses Tab (STUDENT_SHEET_NAME)", Config.STUDENT_SHEET_NAME)],
+            "metrics": [("Student Contributions Synced", state.get("synced") or 0)],
+            "audit_action": "student_sheet_sync",
         }
     else:
-        data = get_contributions_dashboard(
-            search=search,
-            page=page,
-            per_page=25
-        )
+        state = get_sync_status()
+        m = state.get("metrics") or {}
+        sheet = {
+            "key": "alumni", "title": "Alumni Responses Sheet", "env_var": "GOOGLE_SHEET_ID",
+            "configured": bool(Config.GOOGLE_SHEET_ID or Config.GOOGLE_SHEET_CSV_URL),
+            "rows": [("Sheet ID (GOOGLE_SHEET_ID)", scheduler_info["sheet_id"]),
+                     ("Responses Tab (GOOGLE_SHEET_NAME)", scheduler_info["sheet_name"])],
+            "metrics": [("Responses Read", m.get("total_rows") or 0), ("New Alumni", m.get("alumni_created") or 0),
+                        ("Alumni Updated", m.get("alumni_updated") or 0), ("RSVPs Synced", m.get("responses_synced") or 0),
+                        ("Contributions Logged", m.get("contributions_logged") or 0)],
+            "audit_action": "google_sheet_sync",
+        }
+    try:
+        logs = [log for log in get_recent_audit_logs(limit=60) if log.get("action") == sheet["audit_action"]][:10]
+    except Exception:
+        logs = []
+    return {"sheet": sheet, "sync_state": state, "scheduler_info": scheduler_info, "sync_logs": logs}
 
-    # Attach preview URL helper for templates
+
+def _handle_sync_post(group: str):
+    """Sync Now on a contributions page syncs only that page's sheet."""
+    user_id = session.get("user_id")
+    if group in ("students", "teachers"):
+        result = perform_mirror_sync(group, triggered_by=f"admin_{group}_page", user_id=user_id)
+    else:
+        result = perform_sync(triggered_by="admin_alumni_page", user_id=user_id, include_students=False)
+    if result.get("success"):
+        flash(result.get("message", "Sync executed successfully."), "success")
+    else:
+        flash(f"Sync failed: {result.get('error')}", "danger")
+    return redirect(url_for({"students": "admin.student_contributions", "teachers": "admin.teacher_contributions"}
+                            .get(group, "admin.contributions")))
+
+
+@admin_bp.route("/contributions", methods=["GET", "POST"])
+@login_required
+def contributions():
+    """Alumni contributions, with the alumni Google Sheet sync."""
+    if request.args.get("group") == "students":  # old tab links
+        return redirect(url_for("admin.student_contributions", search=request.args.get("search") or None))
+    if request.method == "POST":
+        return _handle_sync_post("alumni")
+    search = request.args.get("search", "").strip() or None
+    page = max(1, request.args.get("page", 1, type=int))
+    data = get_contributions_dashboard(search=search, page=page, per_page=25)
     for c in data["records"]:
         c["drive_preview_url"] = get_drive_preview_url(c.get("payment_screenshot_path"))
+    return render_template("admin/contributions.html", data=data, group="alumni", current_search=search or "",
+                           **_contribution_totals(), **_sheet_sync_context("alumni"))
 
-    return render_template(
-        "admin/contributions.html",
-        data=data,
-        group=group,
-        alumni_stats=alumni_stats,
-        student_stats=student_stats,
-        combined_total=float(alumni_stats.get("total_submitted_amount") or 0)
-        + float(student_stats.get("total_submitted_amount") or 0),
-        student_sheet_configured=bool(Config.STUDENT_SHEET_ID),
-        current_search=search or ""
-    )
+
+@admin_bp.route("/contributions/students", methods=["GET", "POST"])
+@login_required
+def student_contributions():
+    """Student contributions, mirrored from the students' Google Sheet."""
+    if request.method == "POST":
+        return _handle_sync_post("students")
+    search = request.args.get("search", "").strip() or None
+    page = max(1, request.args.get("page", 1, type=int))
+    per_page = 25
+    total = get_student_contributions_count(search=search)
+    data = {
+        "records": get_student_contributions(search=search, limit=per_page, offset=(page - 1) * per_page),
+        "total_count": total,
+        "page": page,
+        "per_page": per_page,
+        "total_pages": max(1, (total + per_page - 1) // per_page),
+    }
+    for c in data["records"]:
+        c["drive_preview_url"] = get_drive_preview_url(c.get("payment_screenshot_path"))
+    return render_template("admin/contributions.html", data=data, group="students", current_search=search or "",
+                           **_contribution_totals(), **_sheet_sync_context("students"))
+
+
+@admin_bp.route("/contributions/teachers", methods=["GET", "POST"])
+@login_required
+def teacher_contributions():
+    """Faculty / teacher contributions, mirrored from the faculty Google Sheet (name + amount)."""
+    if request.method == "POST":
+        return _handle_sync_post("teachers")
+    search = request.args.get("search", "").strip() or None
+    page = max(1, request.args.get("page", 1, type=int))
+    per_page = 25
+    total = get_faculty_contributions_count(search=search)
+    data = {
+        "records": get_faculty_contributions(search=search, limit=per_page, offset=(page - 1) * per_page),
+        "total_count": total,
+        "page": page,
+        "per_page": per_page,
+        "total_pages": max(1, (total + per_page - 1) // per_page),
+    }
+    return render_template("admin/contributions.html", data=data, group="teachers", current_search=search or "",
+                           **_contribution_totals(), **_sheet_sync_context("teachers"))
 
 @admin_bp.route("/contributions/<int:contrib_id>/delete", methods=["POST"])
 @login_required
@@ -341,7 +416,8 @@ def expenses():
     if audience not in EXPENSE_AUDIENCES:
         audience = None
     breakdown = build_funds_breakdown(get_contribution_stats(meet_id=meet_id),
-                                      get_student_contribution_stats(meet_id=meet_id))
+                                      get_student_contribution_stats(meet_id=meet_id),
+                                      get_faculty_contribution_stats(meet_id=meet_id))
     all_expenses = list_expenses(meet_id)
     return render_template(
         "admin/expenses.html",

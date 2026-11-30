@@ -2,7 +2,7 @@ from flask import Blueprint, jsonify, request, session
 from services.auth_service import login_required
 from services.contribution_service import get_public_contributions_tracker
 from services.alumni_service import get_public_alumni_directory
-from services.sync_service import perform_sync, get_sync_status, test_sheet_connection
+from services.sync_service import perform_sync, perform_mirror_sync, get_sync_status, get_mirror_sync_status, test_sheet_connection
 from services.scheduler_service import get_scheduler_info
 
 api_bp = Blueprint("api", __name__, url_prefix="/api")
@@ -39,7 +39,11 @@ def public_alumni_json():
 def api_trigger_sync():
     """Trigger an immediate Google Sheet sync with the database."""
     user_id = session.get("user_id")
-    result = perform_sync(triggered_by="admin_dashboard", user_id=user_id)
+    sheet = request.args.get("sheet", "all")
+    if sheet in ("students", "teachers"):
+        result = perform_mirror_sync(sheet, triggered_by="admin_api", user_id=user_id)
+    else:
+        result = perform_sync(triggered_by="admin_dashboard", user_id=user_id, include_students=(sheet != "alumni"))
     return jsonify(result), 200 if result.get("success") else 500
 
 @api_bp.route("/admin/sync/status", methods=["GET"])
@@ -51,6 +55,8 @@ def api_sync_status():
     return jsonify({
         "success": True,
         "sync_state": sync_state,
+        "student_sync_state": get_mirror_sync_status("students"),
+        "faculty_sync_state": get_mirror_sync_status("teachers"),
         "scheduler": sched_info
     })
 
@@ -58,5 +64,6 @@ def api_sync_status():
 @login_required
 def api_test_sheet_connection():
     """Test Google Sheet connectivity and preview columns."""
-    result = test_sheet_connection()
+    sheet = request.args.get("sheet")
+    result = test_sheet_connection(sheet=sheet if sheet in ("students", "teachers") else "alumni")
     return jsonify(result), 200 if result.get("success") else 400

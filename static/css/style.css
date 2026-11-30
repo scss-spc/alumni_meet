@@ -3199,6 +3199,8 @@ body.theme-continuum {
 .spend-split-students { background-color: #0F9488; }
 .spend-pct-alumni { color: var(--color-navy); }
 .spend-pct-students { color: #0F766E; }
+.spend-split-teachers { background-color: #BE185D; }
+.spend-pct-teachers { color: #BE185D; }
 .spend-split-legend { display: flex; flex-wrap: wrap; gap: var(--space-md) var(--space-xl); margin-top: var(--space-md); }
 .spend-split-item { display: flex; align-items: flex-start; gap: 0.6rem; }
 .spend-split-dot { width: 12px; height: 12px; border-radius: 50%; margin-top: 0.3rem; flex: none; }
@@ -3223,6 +3225,8 @@ body.theme-continuum {
 .theme-continuum .spend-split-students { background: linear-gradient(90deg, #14B8A6, #5EEAD4); }
 .theme-continuum .spend-pct-alumni { color: var(--gold-bright); }
 .theme-continuum .spend-pct-students { color: #5EEAD4; }
+.theme-continuum .spend-split-teachers { background: linear-gradient(90deg, #DB2777, #F9A8D4); }
+.theme-continuum .spend-pct-teachers { color: #F9A8D4; }
 .theme-continuum .spend-split-label,
 .theme-continuum .spend-split-amount span { color: var(--sky-text); }
 .spend-table { width: 100%; border-collapse: collapse; margin-top: var(--space-sm); }

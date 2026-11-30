@@ -565,3 +565,23 @@ def normalize_student_rows(raw_rows: List[Dict[str, Any]]) -> Tuple[List[Dict[st
             "submitted_at": parse_sheet_timestamp(get_val("submitted_at")),
         })
     return records, col_map
+
+
+FACULTY_COLUMN_ALIASES = {
+    "full_name": ["faculty name", "teacher name", "full name", "name", "faculty", "teacher"],
+    "amount": ["contribution amount", "amount", "contribution", "amount paid"],
+}
+
+
+def normalize_faculty_rows(raw_rows: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    """Faculty sheet rows (name + amount) -> records. Rows without a name or a positive amount are skipped."""
+    if not raw_rows:
+        return [], {}
+    col_map = detect_column_mapping(list(raw_rows[0].keys()), FACULTY_COLUMN_ALIASES)
+    records: List[Dict[str, Any]] = []
+    for idx, row in enumerate(raw_rows, start=2):
+        name = " ".join(str(row.get(col_map.get("full_name"), "") or "").split())
+        amount = parse_amount(row.get(col_map.get("amount"), ""))
+        if name and amount > 0:
+            records.append({"sheet_row": idx, "full_name": name, "amount": amount})
+    return records, col_map

@@ -285,18 +285,19 @@ def remove_expense(expense_id: int, user_id: Optional[int] = None) -> Optional[D
 
 # ---------- summary ----------
 
-def build_funds_breakdown(alumni_stats: Dict[str, Any], student_stats: Dict[str, Any]) -> Dict[str, Any]:
-    """Funds raised split by who gave them (alumni vs current students), with shares of the total."""
-    alumni = _money(alumni_stats.get("total_submitted_amount"))
-    students = _money(student_stats.get("total_submitted_amount"))
-    total = alumni + students
+def build_funds_breakdown(alumni_stats: Dict[str, Any], student_stats: Dict[str, Any],
+                          teacher_stats: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Funds raised split by who gave them (alumni / students / teachers), with shares of the total."""
+    groups = [("alumni", "Alumni", alumni_stats), ("students", "Students", student_stats),
+              ("teachers", "Teachers", teacher_stats or {})]
+    amounts = [_money(st.get("total_submitted_amount")) for _, _, st in groups]
+    total = sum(amounts, _ZERO)
     return {
         "total": total,
         "sources": [
-            {"key": "alumni", "label": "Alumni", "amount": alumni, "percent": _share(alumni, total),
-             "contributors": int(alumni_stats.get("distinct_contributors") or 0)},
-            {"key": "students", "label": "Students", "amount": students, "percent": _share(students, total),
-             "contributors": int(student_stats.get("distinct_contributors") or 0)},
+            {"key": key, "label": label, "amount": amount, "percent": _share(amount, total),
+             "contributors": int(st.get("distinct_contributors") or 0)}
+            for (key, label, st), amount in zip(groups, amounts)
         ],
     }
 

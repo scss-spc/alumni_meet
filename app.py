@@ -13,6 +13,7 @@ from services.gallery_service import ensure_gallery_initialized
 from db.meets import ensure_attendance_status_column
 from db.expenses import ensure_expenses_table
 from db.students import ensure_student_contributions_table
+from db.faculty import ensure_faculty_contributions_table
 from db.sections import get_sections_dict
 import logging
 
@@ -178,6 +179,7 @@ def create_app(config_class=Config):
                 ensure_attendance_status_column()
                 ensure_expenses_table()
                 ensure_student_contributions_table()
+                ensure_faculty_contributions_table()
             except Exception as e:
                 logger.warning(f"Could not connect to database on startup (will connect on requests): {e}")
 

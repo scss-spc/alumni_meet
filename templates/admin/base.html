@@ -1,4 +1,4 @@
-{% from "macros/icons.html" import icon_dashboard, icon_money, icon_alumni, icon_sync, icon_external, icon_menu, icon_jnu_seal, icon_gallery, icon_receipt %}
+{% from "macros/icons.html" import icon_dashboard, icon_money, icon_alumni, icon_sync, icon_external, icon_menu, icon_jnu_seal, icon_gallery, icon_receipt, icon_student, icon_teacher %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -44,17 +44,18 @@
                 {{ nav_link('admin.dashboard', 'Dashboard', icon_dashboard) }}
             </ul>
 
+            <div class="sidebar-group-label">Contributions</div>
+            <ul class="sidebar-menu">
+                {{ nav_link('admin.contributions', 'Alumni', icon_alumni) }}
+                {{ nav_link('admin.student_contributions', 'Students', icon_student) }}
+                {{ nav_link('admin.teacher_contributions', 'Teachers', icon_teacher) }}
+            </ul>
+
             <div class="sidebar-group-label">Meet</div>
             <ul class="sidebar-menu">
-                {{ nav_link('admin.contributions', 'Contributions', icon_money) }}
                 {{ nav_link('admin.expenses', 'Expenses', icon_receipt) }}
                 {{ nav_link('admin.alumni_list', 'Alumni Roster', icon_alumni, also=('admin.alumni_detail',)) }}
                 {{ nav_link('admin.gallery', 'Gallery', icon_gallery) }}
-            </ul>
-
-            <div class="sidebar-group-label">Data</div>
-            <ul class="sidebar-menu">
-                {{ nav_link('admin.sync_management', 'Google Sheet Sync', icon_sync) }}
             </ul>
         </nav>
 
